@@ -10,6 +10,7 @@ import { uuid } from "./library.js";
 import { gitPlace } from "./runner.js";
 import { parseStatus, pilotArgv, pilotBrief, pilotName, pilotPaths, pilotPrompt, requestMessage, startMessage } from "./pilot.js";
 import { TEMPLATES } from "./templates.js";
+import { isLinux } from "./platform.js";
 import { DEFAULT_RUNTIME, RUNTIMES, adapterOf, isShell, programRow, runtimeOf } from "./runtimes.js";
 import { statusFrom } from "./runtimes/base.js";
 import { plain } from "./queue.js";
@@ -83,11 +84,11 @@ export async function findTranscript(folders, id, opts = {}) {
 
 /**
  * What each transcript file in `list` ({path, from}) got after its first `from` bytes, at most `bytes` of it, all in
- * one command: for each, `{size, text}`, with text "" when the size is `from`, or null when the file cannot be read.
+ * one command (macOS's stat takes -f and a format, GNU's -c, so the script tries both): for each, `{size, text}`, with text "" when the size is `from`, or null when the file cannot be read.
  */
 export async function transcriptsGrowth(list, bytes = 65536) {
   if (!list.length) return [];
-  const script = 'b=$1; shift; while [ $# -gt 1 ]; do s=$(/usr/bin/stat -f %z "$1" 2>/dev/null) || s=-1; printf "\\001AF %s\\n" "$s"; if [ "$s" != -1 ] && [ "$s" -gt "$2" ]; then /usr/bin/tail -c "+$(( $2 + 1 ))" "$1" | /usr/bin/tail -c "$b"; fi; shift 2; done';
+  const script = 'b=$1; shift; while [ $# -gt 1 ]; do s=$(/usr/bin/stat -f %z "$1" 2>/dev/null) || s=$(/usr/bin/stat -c %s "$1" 2>/dev/null) || s=-1; printf "\\001AF %s\\n" "$s"; if [ "$s" != -1 ] && [ "$s" -gt "$2" ]; then /usr/bin/tail -c "+$(( $2 + 1 ))" "$1" | /usr/bin/tail -c "$b"; fi; shift 2; done';
   const r = await exec("/bin/sh", ["-c", script, "sh", String(bytes), ...list.flatMap((x) => [x.path, String(Math.max(0, x.from ?? 0))])], { timeout: 10000 });
   if (r.code !== 0) return list.map(() => null);
   const parts = r.stdout.split("\u0001AF ").slice(1);
@@ -113,7 +114,7 @@ export const BACKGROUND_MS = 2000;
  * to `from`, as tail reads a byte at a time there. With `most`, it reads at most that many bytes.
  */
 export async function scanBackgroundGrowth({ path, from = 0, most = null }, { types, keys }) {
-  const script = 's=$(/usr/bin/stat -f "%z %m" -- "$1") || exit 3; o=$2; [ "${s%% *}" -lt "$o" ] && o=0; m=$(printf "\\001AFEND"); printf "%s %s\\n" "$s" "$o"; { { { [ "$o" -eq 0 ] || /bin/dd bs="$o" skip=1 count=0 2>/dev/null; } && /usr/bin/head -c "$5"; } < "$1" && printf "%s\\n" "$m"; } | LC_ALL=C /usr/bin/grep -a -b -E -e "$3|$m\$" | LC_ALL=C /usr/bin/grep -a -E -e "$4|$m\$"';
+  const script = 's=$(/usr/bin/stat -f "%z %m" -- "$1" 2>/dev/null) || s=$(/usr/bin/stat -c "%s %Y" -- "$1") || exit 3; o=$2; [ "${s%% *}" -lt "$o" ] && o=0; m=$(printf "\\001AFEND"); printf "%s %s\\n" "$s" "$o"; { { { [ "$o" -eq 0 ] || /bin/dd bs="$o" skip=1 count=0 2>/dev/null; } && /usr/bin/head -c "$5"; } < "$1" && printf "%s\\n" "$m"; } | LC_ALL=C /usr/bin/grep -a -b -E -e "$3|$m\$" | LC_ALL=C /usr/bin/grep -a -E -e "$4|$m\$"';
   const r = await exec("/bin/sh", ["-c", script, "sh", path, String(Math.max(0, from)), keys, types, String(most ?? Number.MAX_SAFE_INTEGER)], { timeout: BACKGROUND_MS }).catch(() => null);
   const lines = r?.code === 0 ? r.stdout.replace(/\n$/, "").split("\n") : [];
   const [, size, changed, start] = /^(\d+) (\d+) (\d+)$/.exec(lines.shift() ?? "") ?? [];
@@ -435,7 +436,7 @@ export class PilotSession {
     const path = await on(this.transcript({ on }));
     if (this.tail?.path !== path) this.tail = null;
     if (!path) return null;
-    const st = await on(exec("/usr/bin/stat", ["-f", "%z", path], { timeout: 5000 }));
+    const st = await on(exec("/usr/bin/stat", [...(isLinux() ? ["-c", "%s"] : ["-f", "%z"]), path], { timeout: 5000 }));
     const size = Number(st.stdout.trim()) || 0;
     if (st.code !== 0 || size === this.tailSize) return null;
     const r = await on(exec("/usr/bin/tail", ["-c", String(bytes), path], { timeout: 5000 }));

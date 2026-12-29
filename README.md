@@ -21,7 +21,7 @@ The same workflow, made with the pilot in 12 inputs and by hand in 119. Each too
 
 ## Requirements
 
-- The Herdr desktop app. The mod is tested with Herdr 0.1.21 on macOS. The process list, the image paste and the folder picker use macOS programs. Linux and Windows are not tested.
+- The Herdr desktop app. The mod is tested with Herdr 0.1.21 on macOS. On Linux (Ubuntu, Herdr 0.1.21) the tests pass, and starting a run, reading an agent's question, the process list and deleting a run work; pasting an image needs macOS. Windows is not tested.
 - `git`, and a git repository for runs in worktrees.
 - At least one agent program, installed and signed in. New nodes and 4 of the 5 examples use Claude Code. The pilot also uses Claude Code until you pick another program in its settings.
 - Node 22.24.0 or later as `node` in your PATH, for the 2 command-line tools in the mod's `tools/` folder that the pilot and the agents run, and for the tests. With Node 24, use 24.24.0 or later: these 2 are the versions with the security fixes of December 2026.
@@ -103,7 +103,7 @@ Read this part before you install. The mod starts agents that can change your co
 | `gh` | `gh api graphql` reads the status of pull requests; `gh pr ready` marks a pull request ready |
 | `node` | `tools/check.mjs` checks a draft of the pilot, and `tools/handoff.mjs` gives work to a pilot. The agents run them |
 | `/bin/sh` | starts one agent for each round, reads session files, and pastes images |
-| `/bin/ps`, `/usr/bin/top`, `/usr/sbin/lsof`, `/usr/bin/id` | the list of processes that a run left |
+| `/bin/ps`, `/usr/bin/top`, `/usr/sbin/lsof`, `/usr/bin/id` | the list of processes that a run left. On Linux `/bin/ps` and `/proc` do it, with no `top` or `lsof` |
 | `/bin/kill` | ends the processes of an agent whose work is done, or that you end in the list |
 | `/usr/bin/perl` | writes a file only when nobody changed it in between |
 | `/usr/bin/find`, `/usr/bin/stat`, `/usr/bin/tail` | find and read the session files of the agents |
@@ -166,7 +166,7 @@ The mod needs no key bindings and has no `keys.json`. To open it with keys, add 
 }
 ```
 
-In a canvas tab, Space or cmd-k adds a node, cmd-z takes an edit back, ctrl-d duplicates, ctrl-g makes a frame, and Delete removes what you selected.
+In a canvas tab, Space or cmd-k adds a node, cmd-z takes an edit back (on Linux also ctrl-k and ctrl-z), ctrl-d duplicates, ctrl-g makes a frame, and Delete removes what you selected.
 
 ## Remove the mod
 

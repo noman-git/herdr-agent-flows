@@ -5,6 +5,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { button, tint } from "./ui.js";
+import { isLinux } from "./platform.js";
 import { ageText, shortCommand, sizeText } from "./procs.js";
 
 /** A process at or over this memory shows in the blocked color. */
@@ -95,7 +96,7 @@ export function processSection(t, entry, { now = Date.now(), confirming = false,
     }
   }
   if (entry.orphans.length) {
-    box.child(groupHead(t, "Left behind", "ppid 1, folder in the run's worktree"));
+    box.child(groupHead(t, "Left behind", isLinux() ? "parent ended, folder in the run's worktree" : "ppid 1, folder in the run's worktree"));
     for (const p of entry.orphans) box.child(row(t, p, now));
   }
   if (confirming) {
