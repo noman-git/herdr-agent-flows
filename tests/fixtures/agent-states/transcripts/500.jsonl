@@ -1,0 +1,7 @@
+{"type": "user", "uuid": "9f725308-4650-4980-be09-71f656fd39a1", "timestamp": "2026-12-18T20:11:00.390Z", "message": {"role": "user", "content": "Say hi"}}
+{"type": "api-request", "querySource": "repl_main_thread", "timestamp": "2026-12-18T20:11:00.449Z"}
+{"type": "last-prompt"}
+{"type": "api-request", "querySource": "repl_main_thread", "timestamp": "2026-12-18T20:11:01.079Z"}
+{"type": "api-request", "querySource": "repl_main_thread", "timestamp": "2026-12-18T20:11:02.317Z"}
+{"type": "api-request", "querySource": "repl_main_thread", "timestamp": "2026-12-18T20:11:04.439Z"}
+{"type": "assistant", "uuid": "a97bd762-144e-47b2-aee0-22de32381229", "timestamp": "2026-12-18T20:11:04.441Z", "isApiErrorMessage": true, "error": "server_error", "apiErrorStatus": 500, "message": {"role": "assistant", "model": "<synthetic>", "content": [{"type": "text", "text": "API Error: 500 Internal server error. This is a server-side issue, usually temporary — try again in a moment. If it persists, check your inference gateway (127.0.0.1:47935)."}]}}

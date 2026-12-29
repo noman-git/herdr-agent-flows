@@ -1,0 +1,12 @@
+ ▐▛███▛█   Claude Code v2.1.352
+▝▜██████▀  Opus 5.5 with high effort · Claude Team
+ ▝▝   ▝▝   /work/acme-api
+❯ Say hi
+  ⎿  You've hit your 5-hour limit · resets 4:10am (UTC)
+     /usage-credits to request more usage from your admin.
+∷ Usage limit reached · set to continue automatically at 4:10am
+∷ Automatic continue cancelled · /rate-limit-options to wait again
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← 1 agent

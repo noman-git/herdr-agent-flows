@@ -1,0 +1,18 @@
+    1     0     1     0 ??        20752 Mon Dec 21 11:55:52 2026     /sbin/launchd
+  500     1   500   501 ??        20528 Mon Dec 21 09:00:00 2026     /Applications/Herdr Core.app/Contents/MacOS/herdr-core hold --socket /home/me/.local/state/herdr.sock
+  600   500   600   501 ttys010    3568 Mon Dec 21 10:00:00 2026     /bin/zsh -lic "$@"; exec "$0" -li /bin/zsh claude --model sonnet --session-id s-builder
+  601   600   601   501 ttys010  276576 Mon Dec 21 10:00:01 2026     claude --model sonnet --session-id s-builder
+  602   601   602   501 ttys010   60000 Mon Dec 21 10:05:00 2026     node /home/me/.npm/pnpm.cjs type-check
+  603   602   602   501 ttys010 4194304 Mon Dec 21 10:05:01 2026     node /tmp/wt-14/node_modules/vue-tsc/bin/vue-tsc.js --noEmit --incremental
+  610     1   609   501 ttys010    1216 Mon Dec 21 10:00:00 2026     /bin/zsh -lic "$@"; exec "$0" -li /bin/zsh claude --model sonnet --session-id s-builder
+  615     1   615   501 ttys010    1100 Mon Dec  1  9:30:00 2026     /bin/zsh -l
+  700   500   700   501 ttys020    3000 Mon Dec 21 11:00:00 2026     /bin/zsh -lic "$@"; exec "$0" -li /bin/zsh claude --resume s-planner
+  701   700   701   501 ttys020  180000 Mon Dec 21 11:00:01 2026     claude --resume s-planner
+  800     1   800   501 ??       900000 Mon Dec 21 10:30:00 2026     node server.js
+  801   800   800   501 ??        50000 Mon Dec 21 10:30:02 2026     /tmp/wt-14/node_modules/@esbuild/darwin-arm64/bin/esbuild --service=0.21.5
+  810     1   810   501 ??        10000 Mon Dec 21 10:31:00 2026     node other.js
+  820     1   820   501 ttys030    2000 Mon Dec 21 10:40:00 2026     vim notes.md
+  830   500   830   501 ttys030    3000 Mon Dec 21 07:00:00 2026     /bin/zsh -l
+  840     1   840     0 ??         5000 Mon Dec 21 10:50:00 2026     /usr/local/bin/helper
+  850     1   850   501 ??         7000 Mon Dec 21 10:50:00 2026     /Applications/Foo.app/Contents/MacOS/Foo
+  860     1   860   501 ??         4000 Mon Dec 21 10:55:00 2026     node watch.js

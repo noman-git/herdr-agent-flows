@@ -1,0 +1,17 @@
+› Set the quota store: ask-one
+
+
+• Questions 1/1 answered
+  • Which store should the quota API use?
+    answer: Postgres
+
+• Done. The quota API is set.
+
+  Worked for 10s • 3:37 PM
+
+
+
+› Ask Codex to do anything
+
+  GPT-6-Sol default fast · /work/acme-web · Set the quota store: ask-one
+  ← for agents · ? for shortcuts                                                                                                                                               ⚠ 1 warning · f2 to view

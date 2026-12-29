@@ -1,0 +1,32 @@
+{
+  "recommended": {
+    "app": "claude-code",
+    "kind": "question",
+    "msg": "answer: Which store should the quota API use? (Redis (Recommended) \u00b7 Memory \u00b7 Postgres)",
+    "state": "blocked"
+  },
+  "parts-1": {
+    "app": "claude-code",
+    "kind": "question",
+    "msg": "answer: Which store should the quota API use? (Redis (Recommended) \u00b7 Memory)",
+    "state": "blocked"
+  },
+  "parts-2": {
+    "app": "claude-code",
+    "kind": "question",
+    "msg": "answer: Which store should the quota API use? (Redis (Recommended) \u00b7 Memory)",
+    "state": "blocked"
+  },
+  "parts-3": {
+    "app": "claude-code",
+    "kind": "question",
+    "msg": "answer: Which store should the quota API use? (Redis (Recommended) \u00b7 Memory)",
+    "state": "blocked"
+  },
+  "parts-submit": {
+    "app": "claude-code",
+    "kind": "question",
+    "msg": "answer: Which store should the quota API use? (Redis (Recommended) \u00b7 Memory)",
+    "state": "blocked"
+  }
+}

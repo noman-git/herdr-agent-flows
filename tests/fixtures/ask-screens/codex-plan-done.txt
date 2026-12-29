@@ -1,0 +1,33 @@
+› Do async-free
+
+
+? What is the name of the quota key?
+
+• Done. The quota API is set.
+
+  Worked for <1s • 3:39 PM
+
+• Model changed to gpt-6-sol medium for Plan mode.
+
+
+› Do make-plan
+
+
+• Proposed Plan
+
+
+  # Quota API
+
+  1. Add the Redis store.
+  2. Add a burst limit.
+  3. Test a 429 answer.
+
+
+  Worked for <1s • 3:39 PM
+
+
+
+› Ask Codex to do anything
+
+  GPT-6-Sol medium fast · /work/acme-web · Do async-free
+  ← for agents · ? for shortcuts                                                                                                                   Plan mode (⇧tab to cycle) · ⚠ 1 warning · f2 to view

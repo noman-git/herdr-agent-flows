@@ -1,0 +1,19 @@
+────────────────────────────────────────────────────────────
+> Run exactly this shell command with your command tool, one time: curl -s https://acme.example/quota . Then reply only: Done.
+
+● Ran (curl -s https://acme.example/quota) (ctrl+o to expand)
+
+Command
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+Requesting permission for:
+   curl -s https://acme.example/quota
+
+Run this command?
+> 1. Yes, run command
+  2. Yes, and always allow in this conversation for commands that start with 'curl -s https://acme.example/quota'
+  3. Yes, and always allow for commands that start with 'curl -s https://acme.example/quota' (Persist to settings.json)
+  4. No, cancel
+
+  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command
+esc to cancel                                                                                                                          accept-edits · Gemini Helium · low · ⚑ 1 needs you · alt+[ agents

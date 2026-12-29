@@ -1,0 +1,13 @@
+────────────────────────────────────────────────────────────
+> Run exactly this shell command with your command tool, one time: curl -s https://acme.example/quota . Then reply only: Done.
+
+● Ran (curl -s https://acme.example/quota) (ctrl+o to expand)
+
+Command
+  ⎿  User declined the tool call
+
+  ⎿  Interrupted · What should Antigravity CLI do instead?
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+> Accept-edits mode: file edits auto-approved (shift+tab to cycle)
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+? for shortcuts                                                                                                                                                       accept-edits · Gemini Helium · low

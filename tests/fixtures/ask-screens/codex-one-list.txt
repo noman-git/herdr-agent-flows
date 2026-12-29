@@ -1,0 +1,118 @@
+  >_ OpenAI Codex (v0.179.0)
+     /work/acme-web
+
+
+› ask-list
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  Question 1/1 (1 unanswered)
+  Which plan is right?
+
+  1. Redis first
+  2. Limits first
+
+  > 1. Tests last
+
+  Pick the store.
+
+  › 1. Redis (Recommended)  Shared across pods
+    2. Memory               One copy per pod
+    3. Postgres             Slower, durable
+    4. None of the above    Optionally, add details in notes (tab)
+
+  tab to add notes | enter to submit answer | esc to interrupt

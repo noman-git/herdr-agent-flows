@@ -1,0 +1,60 @@
+{
+  "get": {
+    "retry": {
+      "app": "claude-code",
+      "state": "working"
+    },
+    "limit-waits": {
+      "app": "claude-code",
+      "msg": "You've hit your 5-hour limit · resets 4:10am (UTC)",
+      "state": "error"
+    },
+    "stopped-529": {
+      "app": "claude-code",
+      "msg": "API Error: 529 Overloaded. This is a server-side issue, usually temporary — try again in a moment. If it persists, check your inference gateway (127.0.0.1:47935).",
+      "state": "error"
+    },
+    "stopped-500": {
+      "app": "claude-code",
+      "msg": "API Error: 500 Internal server error. This is a server-side issue, usually temporary — try again in a moment. If it persists, check your inference gateway (127.0.0.1:47935).",
+      "state": "error"
+    },
+    "stopped-429": {
+      "app": "claude-code",
+      "msg": "API Error: Server is temporarily limiting requests (not your usage limit) · Rate limited",
+      "state": "error"
+    },
+    "stopped-close": {
+      "app": "claude-code",
+      "msg": "API Error: API returned an empty or malformed response (HTTP 200) — check for a proxy or gateway intercepting the request. Response: content-type event-stream, body is an event stream (the non-streaming request was answered with a stream), 239 bytes, request-id absent, server other. This was the non-streaming retry of streaming request (no Anthropic request-id), which failed with: no_events, StreamNoEventsError; 1 stream event received, first after 5 ms, none in the final 500 ms.",
+      "state": "error"
+    },
+    "limit-cancelled": {
+      "app": "claude-code",
+      "msg": "You've hit your 5-hour limit · resets 4:10am (UTC)",
+      "state": "error"
+    },
+    "after-try-again": {
+      "app": "claude-code",
+      "state": "done"
+    }
+  },
+  "ls": {
+    "retry": {
+      "address": "t2",
+      "agent": "claude-code",
+      "name": "acme-builder",
+      "state": "live",
+      "status": "working",
+      "turn": 0
+    },
+    "stopped": {
+      "address": "t2",
+      "agent": "claude-code",
+      "name": "acme-builder",
+      "state": "live",
+      "status": "error",
+      "turn": 1
+    }
+  }
+}

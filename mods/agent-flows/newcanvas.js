@@ -1,0 +1,183 @@
+// The New canvas dialog: the canvas's name, the folder where its agents work, and what it starts from. Create writes
+// the canvas file and opens its tab in the space. The + menu and the palette open it as an Agent Flows overlay. A
+// folder that is not in a git repository gets a warning under the folder row, with the git repositories below it.
+
+import { div } from "gpui-kit";
+import { InputState, h_flex, v_flex } from "gpui-base";
+import { closeOverlay, exec, home, panes, run as command, spaces } from "herdr";
+import { pickFolderAt } from "./folderpick.js";
+import { listCanvases } from "./canvases.js";
+import { blank } from "./editing.js";
+import { isDir, listDir, readText, writeOver } from "./files.js";
+import { parse, serialize } from "./flow.js";
+import { canvasNameProblem, freeSlug, recentFolders, slugOf, spaceDir } from "./library.js";
+import { gitPlace } from "./runner.js";
+import { button, field, gitWarning, label, pill } from "./ui.js";
+import { MOD } from "./modname.js";
+
+/** How long the dialog waits after the folder box changes before it checks the folder. */
+export const FOLDER_WAIT_MS = 400;
+
+const expand = (p) => (p === "~" ? home() : p.startsWith("~/") ? `${home()}${p.slice(1)}` : p);
+const short = (p) => {
+  const h = home();
+  return h && p && (p === h || p.startsWith(`${h}/`)) ? `~${p.slice(h.length)}` : p;
+};
+
+export class NewCanvas {
+  constructor({ dir, examples, overlay, space }) {
+    Object.assign(this, { dir, examples, overlay, spaceId: space ?? null });
+    this.name = InputState.new({ placeholder: "Canvas name" });
+    this.folder = InputState.new({ placeholder: "~/code/acme-api" });
+    this.folder.on("change", (_e, cx) => { this.lookFolder(cx, FOLDER_WAIT_MS); cx.notify(); });
+    /** gitPlace's answer for the folder checked last, `{folder, place}`, and the number of the newest check. */
+    this.place = null;
+    this.folderSeq = 0;
+    this.from = "";
+    this.templates = [];
+    this.canvases = [];
+    this.error = "";
+    this.shownDir = "";
+    this.filled = "";
+    this.loaded = false;
+    this.fill();
+  }
+
+  /**
+   * Puts the space's folder in the folder box while the person has not changed it: the space's folder, else its first
+   * terminal's folder, moved up to its git root. Spaces and panes can come in after the dialog opens, so load and
+   * render call this again.
+   */
+  fill(dir = spaceDir(this.space, panes(), home())) {
+    if (!dir || dir === this.shownDir) return;
+    const now = this.folder.value().trim();
+    if (now && now !== this.filled) return;
+    this.shownDir = dir;
+    this.filled = short(dir);
+    this.folder.set_value(this.filled);
+  }
+
+  /** Frees the dialog's text states, when its view goes. */
+  release() {
+    this.name.release();
+    this.folder.release();
+  }
+
+  get space() {
+    const all = (spaces() ?? []).filter((s) => !s.machine);
+    return all.find((s) => s.id === this.spaceId) ?? all.find((s) => s.active) ?? null;
+  }
+
+  /** Fills the folder box and loads the canvases and the examples; Create is on once it ends, also after a failure. */
+  async load() {
+    try {
+      const dir = spaceDir(this.space, panes(), home());
+      if (dir) {
+        const r = await exec("git", ["rev-parse", "--show-toplevel"], { cwd: dir, timeout: 5000 }).catch(() => null);
+        this.fill(r?.code === 0 && r.stdout.trim() ? r.stdout.trim() : dir);
+      }
+      await this.check(this.folder.value().trim(), ++this.folderSeq);
+      this.canvases = await listCanvases(this.dir).catch(() => []);
+      const out = [];
+      for (const file of (await listDir(this.examples)).filter((n) => n.endsWith(".json")).sort()) {
+        const { flow } = parse((await readText(`${this.examples}/${file}`)) ?? "");
+        if (flow) out.push({ slug: file.slice(0, -5), name: flow.name, flow });
+      }
+      this.templates = out;
+    } finally {
+      this.loaded = true;
+    }
+  }
+
+  /** Checks `folder` with gitPlace for the warning, unless a newer check (`seq`) started. */
+  async check(folder, seq) {
+    const place = folder ? await gitPlace(folder).catch(() => null) : null;
+    if (seq === this.folderSeq) this.place = { folder, place };
+  }
+
+  /** Checks the folder in the box after `wait` ms: after a typed change, Choose…, a Recent folder or a repository pill. */
+  lookFolder(cx, wait) {
+    const seq = ++this.folderSeq;
+    cx.spawn(async (cx) => {
+      if (wait) await cx.sleep(wait);
+      if (seq !== this.folderSeq) return;
+      await this.check(this.folder.value().trim(), seq);
+      cx.notify();
+    });
+  }
+
+  /** Puts `folder` in the box and checks it. */
+  setFolder(folder, cx) {
+    this.folder.set_value(folder);
+    this.lookFolder(cx, 0);
+    cx.notify();
+  }
+
+  /** Whether the folder in the box was checked and is not in a git repository. */
+  notGit() {
+    const p = this.place;
+    return Boolean(p && p.folder === this.folder.value().trim() && p.place && !p.place.root);
+  }
+
+  async create() {
+    const space = this.space;
+    if (!space) throw new Error("No space shows. Open a space first.");
+    const name = this.name.value().trim();
+    const problem = canvasNameProblem(name, space);
+    if (problem) throw new Error(problem);
+    const folder = expand(this.folder.value().trim());
+    if (!folder) throw new Error("Choose the folder where its agents work.");
+    if (!(await isDir(folder))) throw new Error(`There is no folder ${short(folder)}.`);
+    const from = this.templates.find((x) => x.slug === this.from)?.flow ?? blank(name);
+    const text = serialize({ ...from, name, folder, space: { name: space.name, id: space.id } });
+    const taken = this.canvases.map((c) => c.slug);
+    const base = slugOf(name);
+    let slug = freeSlug(base, taken);
+    while (!(await writeOver(`${this.dir}/${slug}.json`, text, null)).wrote) {
+      taken.push(slug);
+      slug = freeSlug(base, taken);
+    }
+    command("tab.new", { space: space.id, name, mod: MOD, props: { canvas: slug } });
+    closeOverlay(this.overlay);
+  }
+
+  render(t, cx) {
+    const space = this.space;
+    const box = v_flex().id("new-canvas").size_full().p(22).gap(12).bg(t.popover ?? t.background).text_color(t.foreground)
+      .child(div().font_weight(600).text_size(16).child(`New canvas in ${space?.name ?? "this space"}`))
+      .child(label("Name"))
+      .child(field("new-canvas-name", this.name, { height: 34 }))
+      .child(label("Folder: where its agents and sessions work"))
+      .child(h_flex().gap(8).items_center()
+        .child(div().flex_1().min_w(0).child(field("new-canvas-folder", this.folder, { height: 34 })))
+        .child(button("new-canvas-choose", "Choose…", (_e, cx) => cx.spawn(async (cx) => {
+          const start = expand(this.folder.value().trim()) || this.shownDir || home();
+          const dir = await pickFolderAt(start, "Where the canvas's agents work");
+          if (dir) this.setFolder(short(dir), cx);
+          if (dir && !this.name.value().trim()) this.name.set_value(dir.split("/").filter(Boolean).pop() ?? "");
+          cx.notify();
+        }))));
+    if (this.notGit()) box.child(gitWarning(t, "new-canvas-git", this.folder.value().trim(), this.place.place, (folder, cx) => this.setFolder(folder, cx)));
+    if (!this.shownDir) this.fill();
+    const recent = recentFolders(this.shownDir || space?.folder || "", this.canvases);
+    if (recent.length) {
+      box.child(h_flex().gap(6).flex_wrap().items_center().child(div().text_size(12).text_color(t.muted).child("Recent"))
+        .children(recent.map((f, i) => pill(`new-canvas-recent-${i}`, short(f), expand(this.folder.value().trim()) === f, (_e, cx) => this.setFolder(short(f), cx)))));
+    }
+    box.child(label("Start from"))
+      .child(h_flex().gap(6).flex_wrap()
+        .child(pill("new-canvas-blank", "Blank", !this.from, (_e, cx) => { this.from = ""; cx.notify(); }))
+        .children(this.templates.map((x) => pill(`new-canvas-from-${x.slug}`, x.name, this.from === x.slug, (_e, cx) => { this.from = x.slug; cx.notify(); }, { note: "example" }))))
+      .child(div().text_size(12).text_color(t.muted).child("The space's folder is picked first: its own, else the git repository of its first terminal. A git repository lets each run work in its own worktree."));
+    if (this.error) box.child(div().text_size(12.5).text_color(t.blocked).child(this.error));
+    box.child(div().flex_1())
+      .child(h_flex().justify_end().gap(8)
+        .child(button("new-canvas-cancel", "Cancel", () => closeOverlay(this.overlay)))
+        .child(button("new-canvas-create", "Create canvas", (_e, cx) => cx.spawn(async (cx) => {
+          this.error = "";
+          await this.create().catch((e) => { this.error = e.message; });
+          cx.notify();
+        }), { solid: true, disabled: !this.loaded })));
+    return box;
+  }
+}

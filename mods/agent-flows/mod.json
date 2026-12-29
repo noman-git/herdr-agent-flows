@@ -1,0 +1,44 @@
+{
+  "version": "0.1.0",
+  "place": "none",
+  "title": "Agent Flows",
+  "palette": [
+    {
+      "title": "Agent Flows",
+      "command": "tab.new",
+      "args": {
+        "name": "Agent Flows",
+        "mod": "agent-flows"
+      },
+      "words": "workflow agents planner builder verifier run"
+    },
+    {
+      "title": "Agent Flows: New canvas",
+      "command": "mod.open",
+      "args": {
+        "name": "agent-flows"
+      },
+      "words": "canvas workflow new agents nodes"
+    },
+    {
+      "title": "Agent Flows: Show or park the pilot",
+      "command": "agent-flows.pilot",
+      "words": "pilot claude session canvas terminal pane"
+    },
+    {
+      "title": "Agent Flows: Approve the plan",
+      "command": "agent-flows.approve",
+      "words": "workflow ok gate approve plan"
+    },
+    {
+      "title": "Agent Flows: Stop this run",
+      "command": "agent-flows.stop",
+      "words": "workflow stop run"
+    }
+  ],
+  "overlay": {
+    "kind": "dialog",
+    "width": 520,
+    "height": 580
+  }
+}

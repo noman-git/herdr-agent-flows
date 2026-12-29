@@ -1,0 +1,142 @@
+{
+  "version": 2,
+  "name": "Full feature",
+  "description": "Full feature with the Planner wired direct to the Approval, for tests of that wiring and of the runner. The mod does not ship it.",
+  "nodes": [
+    {
+      "id": "request",
+      "kind": "request",
+      "x": 24,
+      "y": 64
+    },
+    {
+      "id": "planner",
+      "kind": "agent",
+      "x": 228,
+      "y": 64,
+      "template": "planner",
+      "runtime": "codex",
+      "model": "gpt-6.3-astra",
+      "effort": "high",
+      "permission": "never",
+      "tools": [],
+      "instructions": "",
+      "start": "together",
+      "busy": "hold"
+    },
+    {
+      "id": "ok",
+      "kind": "gate",
+      "x": 482,
+      "y": 64
+    },
+    {
+      "id": "builder",
+      "kind": "agent",
+      "x": 60,
+      "y": 350,
+      "template": "builder",
+      "runtime": "claude",
+      "model": "claude-opus-5-6",
+      "effort": "high",
+      "permission": "",
+      "tools": [],
+      "instructions": "",
+      "start": "together",
+      "busy": "hold"
+    },
+    {
+      "id": "verifier",
+      "kind": "agent",
+      "x": 384,
+      "y": 350,
+      "template": "verifier",
+      "runtime": "antigravity",
+      "model": "gemini-4-carbon",
+      "effort": "high",
+      "permission": "bypassPermissions",
+      "tools": [],
+      "instructions": "",
+      "start": "together",
+      "busy": "hold"
+    },
+    {
+      "id": "ready",
+      "kind": "end",
+      "x": 680,
+      "y": 362
+    }
+  ],
+  "wires": [
+    {
+      "id": "w1",
+      "from": "request",
+      "to": "planner",
+      "name": "request",
+      "type": "text",
+      "send": "",
+      "when": "",
+      "use": "",
+      "wait": true
+    },
+    {
+      "id": "w2",
+      "from": "planner",
+      "to": "ok",
+      "name": "plan",
+      "type": "plan",
+      "send": "The path of the plan file, from the worktree root.",
+      "when": "",
+      "use": "",
+      "wait": true
+    },
+    {
+      "id": "w3",
+      "from": "ok",
+      "to": "builder",
+      "name": "plan",
+      "type": "any",
+      "send": "",
+      "when": "",
+      "use": "",
+      "wait": true
+    },
+    {
+      "id": "w4",
+      "from": "builder",
+      "to": "verifier",
+      "name": "pr",
+      "type": "pr",
+      "send": "The URL of the pull request.",
+      "when": "",
+      "use": "",
+      "wait": true
+    },
+    {
+      "id": "w5",
+      "from": "verifier",
+      "to": "builder",
+      "name": "changes",
+      "type": "changes",
+      "send": "Each change: what, where, why, and how you found it.",
+      "when": "you ask for changes",
+      "use": "",
+      "wait": false,
+      "loop": {
+        "mode": "variable",
+        "max": 3
+      }
+    },
+    {
+      "id": "w6",
+      "from": "verifier",
+      "to": "ready",
+      "name": "approved",
+      "type": "pr",
+      "send": "The URL of the pull request you approve.",
+      "when": "you approve",
+      "use": "",
+      "wait": true
+    }
+  ]
+}

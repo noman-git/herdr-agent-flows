@@ -1,0 +1,11 @@
+Processes: 814 total, 4 running, 810 sleeping, 4953 threads 
+2026/12/21 12:48:15
+Load Avg: 17.95, 12.45, 8.84 
+PhysMem: 21G used (2408M wired, 8715M compressor), 1989M unused.
+
+PID    MEM  
+603    4096M
+800    1038M
+801    48M+
+600    3456K
+1      20M

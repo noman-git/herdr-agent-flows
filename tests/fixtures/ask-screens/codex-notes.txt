@@ -1,0 +1,15 @@
+› Do ask-one
+
+
+
+  Question 1/1 (1 unanswered)
+  Which store should the quota API use?
+
+  › 1. Redis (Recommended)  Shared across pods
+    2. Memory               One copy per pod
+    3. Postgres             Slower, durable
+    4. None of the above    Optionally, add details in notes (tab)
+
+  › Add notes
+
+  tab or esc to clear notes | enter to submit answer

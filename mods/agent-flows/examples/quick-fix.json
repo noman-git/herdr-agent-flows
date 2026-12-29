@@ -1,0 +1,58 @@
+{
+  "version": 2,
+  "name": "Quick fix",
+  "description": "One Builder, no plan and no review loop, for a small change.",
+  "nodes": [
+    {
+      "id": "request",
+      "kind": "request",
+      "x": 24,
+      "y": 64
+    },
+    {
+      "id": "builder",
+      "kind": "agent",
+      "x": 228,
+      "y": 64,
+      "template": "builder",
+      "runtime": "claude",
+      "model": "",
+      "effort": "",
+      "permission": "",
+      "tools": [],
+      "instructions": "",
+      "start": "together",
+      "busy": "hold"
+    },
+    {
+      "id": "ready",
+      "kind": "end",
+      "x": 482,
+      "y": 76
+    }
+  ],
+  "wires": [
+    {
+      "id": "w1",
+      "from": "request",
+      "to": "builder",
+      "name": "request",
+      "type": "text",
+      "send": "",
+      "when": "",
+      "use": "",
+      "wait": true
+    },
+    {
+      "id": "w2",
+      "from": "builder",
+      "to": "ready",
+      "name": "pr",
+      "type": "pr",
+      "send": "The URL of the pull request.",
+      "when": "",
+      "use": "",
+      "wait": true
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+────────────────────────────────────────────────────────────
+> Call ask_question once now with one single-select question: 'Which store should the quota API use?' and options 'Redis (Recommended)', 'Memory', 'Postgres'. Use no other tool and read no files.
+  After the answer, reply only: Done.
+
+? Which store should the quota API use?
+> Postgres
+⣟ Working...
+└ Tip: Press esc to interrupt generation.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+esc to cancel                                                                                                                                                                 auto · Gemini Helium · low

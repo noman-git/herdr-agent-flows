@@ -1,0 +1,107 @@
+{
+  "version": 2,
+  "name": "Code audit",
+  "description": "2 Claude Code agents audit the repo at the same time, one for security and one for quality, and a third writes one report on a local branch. Needs no GitHub.",
+  "nodes": [
+    {
+      "id": "request",
+      "kind": "request",
+      "x": 24,
+      "y": 154
+    },
+    {
+      "id": "security-audit",
+      "kind": "agent",
+      "x": 248,
+      "y": 64,
+      "title": "Security audit",
+      "template": "custom",
+      "runtime": "claude",
+      "model": "",
+      "effort": "",
+      "permission": "",
+      "tools": [],
+      "instructions": "You audit the code for security problems. You do not change files, and you do not push.\n1. Read the request for the part of the repo to audit. With no part named, start with the code that takes input from outside.\n2. Look for missing access checks, input that reaches a query, a command or a path unchecked, secrets in the code or in logs, and requests with no limit.\n3. Check each finding in the code before you report it. Leave out what you cannot confirm, and secret values.",
+      "start": "together",
+      "busy": "hold"
+    },
+    {
+      "id": "quality-audit",
+      "kind": "agent",
+      "x": 248,
+      "y": 244,
+      "title": "Quality audit",
+      "template": "custom",
+      "runtime": "claude",
+      "model": "",
+      "effort": "",
+      "permission": "",
+      "tools": [],
+      "instructions": "You audit the code for quality problems. You do not change files, and you do not push.\n1. Read the request for the part of the repo to audit. With no part named, start with the code that takes input from outside.\n2. Look for bugs, errors that nobody handles, code that no test covers, duplicated logic, and code that is hard to follow.\n3. Check each finding in the code before you report it. Leave out what you cannot confirm, and secret values.",
+      "start": "together",
+      "busy": "hold"
+    },
+    {
+      "id": "summary",
+      "kind": "agent",
+      "x": 560,
+      "y": 154,
+      "title": "Audit report",
+      "template": "custom",
+      "runtime": "claude",
+      "model": "",
+      "effort": "",
+      "permission": "",
+      "tools": [],
+      "instructions": "You write one report from 2 audits. You do not change the code, and you do not push.\n1. Read both lists. Join findings that describe the same problem.\n2. Check the findings with the highest severity in the code again.\n3. Write the report to audits/<short-name>.md: a summary of 3 lines, then the findings by severity, each with its file and line, the risk and the fix.\n4. Commit the report on the local branch, and end your turn with the summary, the branch and the path of the report.",
+      "start": "together",
+      "busy": "hold"
+    }
+  ],
+  "wires": [
+    {
+      "id": "w1",
+      "from": "request",
+      "to": "security-audit",
+      "name": "security request",
+      "type": "text",
+      "send": "",
+      "when": "",
+      "use": "",
+      "wait": true
+    },
+    {
+      "id": "w2",
+      "from": "request",
+      "to": "quality-audit",
+      "name": "quality request",
+      "type": "text",
+      "send": "",
+      "when": "",
+      "use": "",
+      "wait": true
+    },
+    {
+      "id": "w3",
+      "from": "security-audit",
+      "to": "summary",
+      "name": "security findings",
+      "type": "text",
+      "send": "Each finding, one item each: the severity (high, medium or low), the file and line, the problem, and the fix. With no finding, say so and name what you read.",
+      "when": "",
+      "use": "",
+      "wait": true
+    },
+    {
+      "id": "w4",
+      "from": "quality-audit",
+      "to": "summary",
+      "name": "quality findings",
+      "type": "text",
+      "send": "Each finding, one item each: the severity (high, medium or low), the file and line, the problem, and the fix. With no finding, say so and name what you read.",
+      "when": "",
+      "use": "",
+      "wait": true
+    }
+  ]
+}

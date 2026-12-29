@@ -1,0 +1,138 @@
+{
+  "version": 2,
+  "name": "Local plan and build",
+  "description": "Plan, your approval, build and review on a local branch, with Claude Code only. Nothing goes to GitHub: you merge the branch yourself.",
+  "nodes": [
+    {
+      "id": "request",
+      "kind": "request",
+      "x": 24,
+      "y": 64
+    },
+    {
+      "id": "planner",
+      "kind": "agent",
+      "x": 228,
+      "y": 64,
+      "template": "planner",
+      "runtime": "claude",
+      "model": "",
+      "effort": "",
+      "permission": "",
+      "tools": [],
+      "instructions": "",
+      "start": "together",
+      "busy": "hold"
+    },
+    {
+      "id": "ok",
+      "kind": "gate",
+      "x": 512,
+      "y": 64
+    },
+    {
+      "id": "builder",
+      "kind": "agent",
+      "x": 140,
+      "y": 300,
+      "title": "Local Builder",
+      "template": "custom",
+      "runtime": "claude",
+      "model": "",
+      "effort": "",
+      "permission": "",
+      "tools": [],
+      "instructions": "You build a change in this worktree. The work stays on this computer: do not push, do not open a pull request, and do not use gh.\n1. Work on the branch this worktree has.\n2. Check the plan's steps against the code before you start, and update the plan where the code disagrees. Then work through it step by step.\n3. Run the tests and the linters the repo has.\n4. Commit your work on the local branch, in small commits with clear messages. Do not commit the plan file.\nWhen you get changes from the Reviewer, fix each item, commit, and report again.",
+      "start": "together",
+      "busy": "hold"
+    },
+    {
+      "id": "reviewer",
+      "kind": "agent",
+      "x": 464,
+      "y": 300,
+      "title": "Local Reviewer",
+      "template": "custom",
+      "runtime": "claude",
+      "model": "",
+      "effort": "",
+      "permission": "",
+      "tools": [],
+      "instructions": "You review the commits of a local branch. You do not change the code, and there is no pull request.\n1. Read the original request and the commits the Builder reports, with git log and git diff against the branch they start from.\n2. Run the tests the repo has.\n3. Look for what is missing, what is wrong, and what nobody asked for.\nSend \"changes\" only when something must change: what, where and why. When nothing must change, leave \"changes\" out, and end your turn with a short summary: the branch, its commits, and how to merge them.",
+      "start": "together",
+      "busy": "hold"
+    }
+  ],
+  "wires": [
+    {
+      "id": "w1",
+      "from": "request",
+      "to": "planner",
+      "name": "request",
+      "type": "text",
+      "send": "",
+      "when": "",
+      "use": "",
+      "wait": true
+    },
+    {
+      "id": "w2",
+      "from": "planner",
+      "to": "ok",
+      "name": "plan",
+      "type": "plan",
+      "send": "The path of the plan file, from the worktree root.",
+      "when": "",
+      "use": "",
+      "wait": true
+    },
+    {
+      "id": "w3",
+      "from": "ok",
+      "to": "builder",
+      "name": "plan",
+      "type": "any",
+      "send": "",
+      "when": "",
+      "use": "",
+      "wait": true
+    },
+    {
+      "id": "w4",
+      "from": "builder",
+      "to": "reviewer",
+      "name": "commits",
+      "type": "text",
+      "send": "The name of the local branch, the branch it starts from, and each commit with one line on what it does.",
+      "when": "",
+      "use": "",
+      "wait": true
+    },
+    {
+      "id": "w5",
+      "from": "request",
+      "to": "reviewer",
+      "name": "original request",
+      "type": "text",
+      "send": "",
+      "when": "",
+      "use": "Check the commits against this request.",
+      "wait": true
+    },
+    {
+      "id": "w6",
+      "from": "reviewer",
+      "to": "builder",
+      "name": "changes",
+      "type": "changes",
+      "send": "Each change: what, where and why.",
+      "when": "something must change",
+      "use": "",
+      "wait": false,
+      "loop": {
+        "mode": "variable",
+        "max": 2
+      }
+    }
+  ]
+}

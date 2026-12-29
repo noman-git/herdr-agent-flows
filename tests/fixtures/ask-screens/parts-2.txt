@@ -1,0 +1,13 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Store ✔   Limit   Tests   Submit
+
+  Which limit (per key) comes first?
+  ❯ 1. Burst
+       Short spikes
+    2. Daily
+       Whole day
+    3. Both
+       Burst and daily
+    4. Type something else
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel

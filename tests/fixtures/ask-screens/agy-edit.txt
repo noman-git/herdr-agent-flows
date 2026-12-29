@@ -1,0 +1,22 @@
+────────────────────────────────────────────────────────────
+> Plan adding a burst limit to the acme quota API in 3 short steps. Read no files. Write the plan the way plan mode asks for.
+
+○ Thought for 3.1s (Initial approach assumes file reading is required to structure the plan, but prompt explicitly forbids reading files. Must construct a three-step implementation plan using exi...)
+● Edited 1 file (burst-limit.md) (ctrl+o to expand)
+
+Create file
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/work/acme-web/.plans/burst-limit.md  +5
+  1  +  # Burst limit for the acme quota API
+  2  +
+  3  +  - [ ] 1 Add a burst limit configuration field to the quota API.
+  4  +  - [ ] 2 Enforce the burst limit in the quota request check.
+  5  +  - [ ] 3 Add tests for requests inside and above the burst limit.
+
+Allow creation of this file?
+> 1. Yes, allow creation
+  2. No, deny creation
+
+  ↑/↓ Navigate · f full diff
+esc to cancel                                                                                                                                  plan · Gemini Helium · low · ⚑ 1 needs you · alt+[ agents

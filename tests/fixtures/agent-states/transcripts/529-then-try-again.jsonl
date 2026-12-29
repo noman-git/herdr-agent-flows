@@ -1,0 +1,19 @@
+{"type": "user", "uuid": "268bf526-0440-443c-ac34-c40345c348cd", "timestamp": "2026-12-18T20:06:06.200Z", "message": {"role": "user", "content": "Say hi"}}
+{"type": "api-request", "querySource": "repl_main_thread", "timestamp": "2026-12-18T20:06:06.244Z"}
+{"type": "last-prompt"}
+{"type": "api-request", "querySource": "repl_main_thread", "timestamp": "2026-12-18T20:06:06.862Z"}
+{"type": "api-request", "querySource": "repl_main_thread", "timestamp": "2026-12-18T20:06:07.969Z"}
+{"type": "api-request", "querySource": "repl_main_thread", "timestamp": "2026-12-18T20:06:10.225Z"}
+{"type": "api-request", "querySource": "repl_main_thread", "timestamp": "2026-12-18T20:06:15.084Z"}
+{"type": "api-request", "querySource": "repl_main_thread", "timestamp": "2026-12-18T20:06:23.238Z"}
+{"type": "api-request", "querySource": "repl_main_thread", "timestamp": "2026-12-18T20:06:42.506Z"}
+{"type": "api-request", "querySource": "repl_main_thread", "timestamp": "2026-12-18T20:07:16.582Z"}
+{"type": "api-request", "querySource": "repl_main_thread", "timestamp": "2026-12-18T20:07:51.227Z"}
+{"type": "api-request", "querySource": "repl_main_thread", "timestamp": "2026-12-18T20:08:28.894Z"}
+{"type": "api-request", "querySource": "repl_main_thread", "timestamp": "2026-12-18T20:09:03.122Z"}
+{"type": "assistant", "uuid": "bdc4003d-8008-4bca-8d5e-923bf04ac695", "timestamp": "2026-12-18T20:09:03.133Z", "isApiErrorMessage": true, "error": "server_error", "apiErrorStatus": 529, "message": {"role": "assistant", "model": "<synthetic>", "content": [{"type": "text", "text": "API Error: 529 Overloaded. This is a server-side issue, usually temporary — try again in a moment. If it persists, check your inference gateway (127.0.0.1:47935)."}]}}
+{"type": "user", "uuid": "39752936-6407-4e35-8f94-9c44f63f2b4a", "timestamp": "2026-12-18T20:09:57.716Z", "message": {"role": "user", "content": "Try again: the last API call failed. Carry on with this round."}}
+{"type": "api-request", "querySource": "repl_main_thread", "timestamp": "2026-12-18T20:09:57.749Z"}
+{"type": "assistant", "uuid": "a8d40fc4-be8d-4d17-8c99-90d44d8b5f7e", "timestamp": "2026-12-18T20:09:57.750Z", "message": {"role": "assistant", "model": "claude-opus-5-5", "content": [{"type": "text", "text": "Back again."}]}}
+{"type": "system", "subtype": "turn_duration", "uuid": "dc2123c8-1ddd-4736-9c0b-395eacaa90f1", "timestamp": "2026-12-18T20:09:57.755Z", "isMeta": false}
+{"type": "last-prompt"}

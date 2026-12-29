@@ -1,0 +1,26 @@
+› Do ask-long
+
+
+
+  Question 1/1 (1 unanswered)
+  Which burst limit should the acme quota API use for
+  partner keys that call it from more than one region at
+  the same time?
+
+  › 1. Ten calls in each second for      A partner key
+       each key (Recommended)            gets the same
+                                         limit in each
+                                         region, and the
+                                         counts are shared
+                                         across pods
+    2. One hundred calls in each minute  Each region
+       for each region                   counts on its
+                                         own, so a partner
+                                         can get more in
+                                         total
+    3. None of the above                 Optionally, add
+                                         details in notes
+                                         (tab)
+
+  tab to add notes | enter to submit answer
+  esc to interrupt

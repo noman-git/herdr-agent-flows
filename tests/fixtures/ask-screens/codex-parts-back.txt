@@ -1,0 +1,24 @@
+› Set the quota store: ask-one
+
+
+• Questions 1/1 answered
+  • Which store should the quota API use?
+    answer: Postgres
+
+• Done. The quota API is set.
+
+  Worked for 10s • 3:37 PM
+
+
+› Set the quota: ask-parts
+
+
+
+  Question 2/3 (1 unanswered)
+  Which limit (per key) comes first?
+
+  › 1. Burst (Recommended)  Short spikes
+    2. Daily                Whole day
+    3. None of the above    Optionally, add details in notes (tab)
+
+  tab to add notes | enter to submit answer | ←/→ to navigate questions | esc to interrupt

@@ -1,0 +1,7 @@
+{"type": "user", "uuid": "bcca65f1-d10d-4bf2-9e40-b99e713f4071", "timestamp": "2026-12-18T20:11:58.573Z", "message": {"role": "user", "content": "Say hi"}}
+{"type": "api-request", "querySource": "repl_main_thread", "timestamp": "2026-12-18T20:11:58.611Z"}
+{"type": "last-prompt"}
+{"type": "api-request", "querySource": "repl_main_thread", "timestamp": "2026-12-18T20:12:22.303Z"}
+{"type": "api-request", "querySource": "repl_main_thread", "timestamp": "2026-12-18T20:12:43.789Z"}
+{"type": "api-request", "querySource": "repl_main_thread", "timestamp": "2026-12-18T20:13:07.804Z"}
+{"type": "assistant", "uuid": "35346b89-c5d5-4263-9472-945ac6ee70db", "timestamp": "2026-12-18T20:13:07.813Z", "isApiErrorMessage": true, "error": "rate_limit", "apiErrorStatus": 429, "message": {"role": "assistant", "model": "<synthetic>", "content": [{"type": "text", "text": "API Error: Server is temporarily limiting requests (not your usage limit) · Rate limited"}]}}

@@ -1,0 +1,18 @@
+────────────────────────────────────────────────────────────
+> Call ask_question once now with one question with IsMultiSelect true: 'Which clients get the higher quota?' and options 'Web', 'Mobile', 'Partners'. Use no other tool and read no files. After the
+  answer, reply only: Done.
+
+? Which clients get the higher quota?
+
+Question
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+Question 1/1: Which clients get the higher quota?
+
+> 1. [ ] Web
+  2. [ ] Mobile
+  3. [ ] Partners
+  4. Write-in...
+
+  ↑/↓ Navigate · space Toggle · enter Submit · esc Skip
+esc to cancel                                                                                                                                  auto · Gemini Helium · low · ⚑ 1 needs you · alt+[ agents

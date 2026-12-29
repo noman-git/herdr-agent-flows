@@ -1,0 +1,6 @@
+{"type": "user", "uuid": "a05bfe89-6c2c-4655-a55e-1c415b4b4cdb", "timestamp": "2026-12-18T20:10:07.018Z", "message": {"role": "user", "content": "Say hi"}}
+{"type": "api-request", "querySource": "repl_main_thread", "timestamp": "2026-12-18T20:10:07.063Z"}
+{"type": "assistant", "uuid": "c76af703-d13a-41d0-9181-ecd625c6d172", "timestamp": "2026-12-18T20:10:07.066Z", "isApiErrorMessage": true, "error": "rate_limit", "apiErrorStatus": 429, "message": {"role": "assistant", "model": "<synthetic>", "content": [{"type": "text", "text": "You've hit your 5-hour limit · resets 4:10am (UTC)"}]}}
+{"type": "system", "subtype": "informational", "uuid": "f36faafc-612d-4470-afee-d7d5add218aa", "timestamp": "2026-12-18T20:10:07.067Z", "content": "Usage limit reached · set to continue automatically at 4:10am", "level": "notice", "isMeta": false}
+{"type": "last-prompt"}
+{"type": "system", "subtype": "informational", "uuid": "baf94aaf-bfaf-43f8-95e5-a4bb352a652a", "timestamp": "2026-12-18T20:10:46.717Z", "content": "Automatic continue cancelled · /rate-limit-options to wait again", "level": "notice", "isMeta": false}

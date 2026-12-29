@@ -1,0 +1,24 @@
+› Set the quota store: ask-one
+
+
+• Questions 1/1 answered
+  • Which store should the quota API use?
+    answer: Postgres
+
+• Done. The quota API is set.
+
+  Worked for 10s • 3:37 PM
+
+
+› Set the quota: ask-parts
+
+
+
+  Question 3/3 (1 unanswered)
+  Where should the tests go?
+
+  › 1. limits.test.js (Recommended)  Next to the other limit tests
+    2. A new file                    test/burst.test.js
+    3. None of the above             Optionally, add details in notes (tab)
+
+  tab to add notes | enter to submit all | ←/→ to navigate questions | esc to interrupt

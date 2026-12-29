@@ -1,0 +1,17 @@
+› Do mcp-tool
+
+
+    ▸ Calling acme.set_quota
+
+
+
+  Field 1/1
+  Allow the acme MCP server to run tool "set_quota"?
+
+  limit: 5
+
+  › 1. Allow                   Run the tool and continue
+    2. Allow for this session  Run the tool and remember this choice for this session
+    3. Always allow            Run the tool and remember this choice for future tool calls
+    4. Cancel                  Cancel this tool call
+  enter to submit | esc to cancel

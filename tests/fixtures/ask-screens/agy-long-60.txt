@@ -1,0 +1,28 @@
+─────────────────────────────────────────────────────────
+> Call ask_question once now with one single-select
+  question: 'Which burst limit should the acme quota API
+  use for partner keys that call it from more than one
+  region at the same time?' and options 'Ten calls in each
+  second for each key, with counts shared across pods
+  (Recommended)', 'One hundred calls in each minute for
+  each region'. Use no other tool and read no files. After
+  the answer, reply only: Done.
+
+? Which burst limit should the acme quota API use for
+partner keys that call it from more than one region at the
+same time?
+
+Question
+────────────────────────────────────────────────────────────
+
+Question 1/1: Which burst limit should the acme quota API
+use for partner keys that call it from more than one region
+at the same time?
+
+> 1. Ten calls in each second for each key, with counts
+shared across pods (Recommended)
+  2. One hundred calls in each minute for each region
+  3. Write-in...
+
+  ↑/↓ Navigate · enter Select · esc Skip
+esc to cancel                   ⚑ 1 needs you · alt+[ agents

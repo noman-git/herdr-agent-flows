@@ -1,0 +1,21 @@
+› Do ask-many
+
+
+
+  Question 1/1 (1 unanswered)
+  Which acme region goes first?
+
+  › 1. Region 1            acme-1
+    2. Region 2            acme-2
+    3. Region 3            acme-3
+    4. Region 4            acme-4
+    5. Region 5            acme-5
+    6. Region 6            acme-6
+    7. Region 7            acme-7
+    8. Region 8            acme-8
+    9. Region 9            acme-9
+    10. Region 10          acme-10
+    11. Region 11          acme-11
+    12. None of the above  Optionally, add details in notes (tab)
+
+  tab to add notes | enter to submit answer | esc to interrupt

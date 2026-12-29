@@ -1,0 +1,39 @@
+› Set the quota store: ask-one
+
+
+• Questions 1/1 answered
+  • Which store should the quota API use?
+    answer: Postgres
+
+• Done. The quota API is set.
+
+  Worked for 10s • 3:37 PM
+
+
+› Set the quota: ask-parts
+
+
+• Questions 3/3 answered
+  • Which store should the quota API use?
+    answer: Redis (Recommended)
+  • Which limit (per key) comes first?
+    answer: Burst (Recommended)
+  • Where should the tests go?
+    answer: A new file
+
+• Done. The quota API is set.
+
+  Worked for 42s • 3:38 PM
+
+
+› Again: ask-parts
+
+
+
+  Submit with unanswered questions?
+  2 unanswered questions
+
+  › 1. Proceed  Submit with 2 unanswered questions
+    2. Go back  Return to the first unanswered question
+
+  Press enter to confirm or esc to go back

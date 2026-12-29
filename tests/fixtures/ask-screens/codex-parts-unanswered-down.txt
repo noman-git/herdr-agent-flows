@@ -1,0 +1,35 @@
+› Do async-parts
+
+
+? Which store should the quota API use?
+
+  • Redis (Recommended)
+  • Memory
+  • Postgres
+
+? Which limit (per key) comes first?
+
+  • Burst (Recommended)
+  • Daily
+
+? Where should the tests go?
+
+  • limits.test.js (Recommended)
+  • A new file
+
+• Done. The quota API is set.
+
+  Worked for <1s • 3:39 PM
+
+
+› Now ask-parts
+
+
+
+  Submit with unanswered questions?
+  2 unanswered questions
+
+    1. Proceed  Submit with 2 unanswered questions
+  › 2. Go back  Return to the first unanswered question
+
+  Press enter to confirm or esc to go back

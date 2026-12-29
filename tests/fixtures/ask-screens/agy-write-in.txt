@@ -1,0 +1,22 @@
+────────────────────────────────────────────────────────────
+> Call ask_question once now with two questions in the one call: 1) IsMultiSelect true: 'Which clients get the higher quota?' options 'Web', 'Mobile'. 2) single-select: 'Which limit comes first?'
+  options 'Burst', 'Daily'. Use no other tool and read no files. After the answer, reply only: Done.
+
+? Which clients get the higher quota?
+? Which limit comes first?
+
+Question
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+Question 1/2: Which clients get the higher quota?
+
+  1. [ ] Web
+  2. [ ] Mobile
+> 3. Write-in...
+
+  Your answer:
+
+
+
+  enter Submit · esc Back
+esc to cancel                                                                                                                                  auto · Gemini Helium · low · ⚑ 1 needs you · alt+[ agents

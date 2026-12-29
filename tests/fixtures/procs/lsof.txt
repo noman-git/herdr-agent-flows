@@ -1,0 +1,12 @@
+p615
+fcwd
+n/home/me
+p800
+fcwd
+n/private/tmp/wt-14/api
+p810
+fcwd
+n/home/me/elsewhere
+p860
+fcwd
+n/w/acme-web

@@ -1,0 +1,424 @@
+{
+ "codex-trust": {
+  "status": null,
+  "records": {
+   "startup/trust": {
+    "app": "codex",
+    "kind": "permission",
+    "state": "blocked"
+   }
+  }
+ },
+ "codex-trust-down": {
+  "status": null,
+  "records": {
+   "startup/trust": {
+    "app": "codex",
+    "kind": "permission",
+    "state": "blocked"
+   }
+  }
+ },
+ "codex-hooks": {
+  "status": null,
+  "records": {
+   "startup/hooks": {
+    "app": "codex",
+    "kind": "permission",
+    "state": "blocked"
+   }
+  }
+ },
+ "codex-hooks-list": {
+  "status": {
+   "app": "codex",
+   "state": "idle"
+  },
+  "records": null
+ },
+ "codex-hooks-event": {
+  "status": {
+   "app": "codex",
+   "state": "idle"
+  },
+  "records": null
+ },
+ "codex-one": {
+  "status": {
+   "app": "codex",
+   "kind": "question",
+   "state": "blocked"
+  },
+  "records": null
+ },
+ "codex-one-down": {
+  "status": {
+   "app": "codex",
+   "kind": "question",
+   "state": "blocked"
+  },
+  "records": null
+ },
+ "codex-one-timer": {
+  "status": {
+   "app": "codex",
+   "kind": "question",
+   "state": "blocked"
+  },
+  "records": null
+ },
+ "codex-one-list": {
+  "status": {
+   "app": "codex",
+   "kind": "question",
+   "state": "blocked"
+  },
+  "records": null
+ },
+ "codex-one-done": {
+  "status": {
+   "app": "codex",
+   "state": "done"
+  },
+  "records": null
+ },
+ "codex-parts-1": {
+  "status": {
+   "app": "codex",
+   "kind": "question",
+   "state": "blocked"
+  },
+  "records": null
+ },
+ "codex-parts-2": {
+  "status": {
+   "app": "codex",
+   "kind": "question",
+   "state": "blocked"
+  },
+  "records": null
+ },
+ "codex-parts-3": {
+  "status": {
+   "app": "codex",
+   "kind": "question",
+   "state": "blocked"
+  },
+  "records": null
+ },
+ "codex-parts-back": {
+  "status": {
+   "app": "codex",
+   "kind": "question",
+   "state": "blocked"
+  },
+  "records": null
+ },
+ "codex-parts-unanswered": {
+  "status": {
+   "app": "codex",
+   "kind": "question",
+   "state": "blocked"
+  },
+  "records": null
+ },
+ "codex-parts-unanswered-down": {
+  "status": {
+   "app": "codex",
+   "kind": "question",
+   "state": "blocked"
+  },
+  "records": null
+ },
+ "codex-many": {
+  "status": {
+   "app": "codex",
+   "kind": "question",
+   "state": "blocked"
+  },
+  "records": null
+ },
+ "codex-long-60": {
+  "status": {
+   "app": "codex",
+   "kind": "question",
+   "state": "blocked"
+  },
+  "records": null
+ },
+ "codex-notes": {
+  "status": {
+   "app": "codex",
+   "kind": "question",
+   "state": "blocked"
+  },
+  "records": null
+ },
+ "codex-command": {
+  "status": {
+   "app": "codex",
+   "kind": "permission",
+   "state": "blocked"
+  },
+  "records": null
+ },
+ "codex-command-60": {
+  "status": {
+   "app": "codex",
+   "kind": "permission",
+   "state": "blocked"
+  },
+  "records": null
+ },
+ "codex-command-list": {
+  "status": {
+   "app": "codex",
+   "kind": "permission",
+   "state": "blocked"
+  },
+  "records": null
+ },
+ "codex-command-done": {
+  "status": {
+   "app": "codex",
+   "state": "done"
+  },
+  "records": null
+ },
+ "codex-patch": {
+  "status": {
+   "app": "codex",
+   "kind": "permission",
+   "state": "blocked"
+  },
+  "records": null
+ },
+ "codex-patch-down": {
+  "status": {
+   "app": "codex",
+   "kind": "permission",
+   "state": "blocked"
+  },
+  "records": null
+ },
+ "codex-mcp": {
+  "status": {
+   "app": "codex",
+   "kind": "permission",
+   "state": "blocked"
+  },
+  "records": null
+ },
+ "codex-plan": {
+  "status": {
+   "app": "codex",
+   "state": "done"
+  },
+  "records": null
+ },
+ "codex-plan-down": {
+  "status": {
+   "app": "codex",
+   "state": "idle"
+  },
+  "records": null
+ },
+ "codex-plan-done": {
+  "status": {
+   "app": "codex",
+   "state": "idle"
+  },
+  "records": null
+ },
+ "codex-async": {
+  "status": {
+   "app": "codex",
+   "state": "done"
+  },
+  "records": null
+ },
+ "agy-trust": {
+  "status": {
+   "app": "antigravity",
+   "kind": "permission",
+   "msg": "Trust this folder?",
+   "state": "blocked"
+  },
+  "records": null
+ },
+ "agy-trust-down": {
+  "status": {
+   "app": "antigravity",
+   "kind": "permission",
+   "msg": "Trust this folder?",
+   "state": "blocked"
+  },
+  "records": null
+ },
+ "agy-one": {
+  "status": {
+   "app": "antigravity",
+   "kind": "question",
+   "msg": "Which store should the quota API use?",
+   "state": "blocked",
+   "title": "Quota API Store Selection"
+  },
+  "records": null
+ },
+ "agy-one-down": {
+  "status": {
+   "app": "antigravity",
+   "kind": "question",
+   "msg": "Which store should the quota API use?",
+   "state": "blocked",
+   "title": "Quota API Store Selection"
+  },
+  "records": null
+ },
+ "agy-one-done": {
+  "status": {
+   "app": "antigravity",
+   "state": "working",
+   "title": "Quota API Store Selection"
+  },
+  "records": null
+ },
+ "agy-parts-1": {
+  "status": {
+   "app": "antigravity",
+   "kind": "question",
+   "msg": "Which store should the quota API use?",
+   "state": "blocked",
+   "title": "Quota API Configuration And Tests"
+  },
+  "records": null
+ },
+ "agy-parts-2": {
+  "status": {
+   "app": "antigravity",
+   "kind": "question",
+   "msg": "Which store should the quota API use?",
+   "state": "blocked",
+   "title": "Quota API Configuration And Tests"
+  },
+  "records": null
+ },
+ "agy-parts-3": {
+  "status": {
+   "app": "antigravity",
+   "kind": "question",
+   "msg": "Which store should the quota API use?",
+   "state": "blocked",
+   "title": "Quota API Configuration And Tests"
+  },
+  "records": null
+ },
+ "agy-parts-back": {
+  "status": {
+   "app": "antigravity",
+   "kind": "question",
+   "msg": "Which store should the quota API use?",
+   "state": "blocked",
+   "title": "Quota API Configuration And Tests"
+  },
+  "records": null
+ },
+ "agy-multi": {
+  "status": {
+   "app": "antigravity",
+   "kind": "question",
+   "msg": "Which clients get the higher quota?",
+   "state": "blocked",
+   "title": "Call ask_question Tool Usage"
+  },
+  "records": null
+ },
+ "agy-multi-picked": {
+  "status": {
+   "app": "antigravity",
+   "kind": "question",
+   "msg": "Which clients get the higher quota?",
+   "state": "blocked",
+   "title": "Call ask_question Tool Usage"
+  },
+  "records": null
+ },
+ "agy-multi-parts": {
+  "status": {
+   "app": "antigravity",
+   "kind": "question",
+   "msg": "Which clients get the higher quota?",
+   "state": "blocked",
+   "title": "API Call With Multiple Questions"
+  },
+  "records": null
+ },
+ "agy-write-in": {
+  "status": {
+   "app": "antigravity",
+   "kind": "question",
+   "msg": "Which clients get the higher quota?",
+   "state": "blocked",
+   "title": "API Call With Multiple Questions"
+  },
+  "records": null
+ },
+ "agy-long-60": {
+  "status": {
+   "app": "antigravity",
+   "kind": "question",
+   "msg": "Which burst limit should the acme quota API use for partner keys that call it from more than one region at the same time?",
+   "state": "blocked",
+   "title": "Acme Quota API Burst Limit"
+  },
+  "records": null
+ },
+ "agy-command": {
+  "status": {
+   "app": "antigravity",
+   "kind": "permission",
+   "msg": "Approve Bash: curl -s https://acme.example/quota",
+   "state": "blocked",
+   "title": "Execute Shell Command Curl"
+  },
+  "records": null
+ },
+ "agy-command-done": {
+  "status": {
+   "app": "antigravity",
+   "state": "idle",
+   "title": "Execute Shell Command Curl"
+  },
+  "records": null
+ },
+ "agy-edit": {
+  "status": {
+   "app": "antigravity",
+   "kind": "permission",
+   "msg": "Approve Edit: Write: /work/acme-web/.plans/burst-…",
+   "state": "blocked",
+   "title": "ACME Quota API Burst Limit Plan"
+  },
+  "records": null
+ },
+ "agy-plan": {
+  "status": {
+   "app": "antigravity",
+   "kind": "permission",
+   "msg": "Approve plan",
+   "state": "blocked",
+   "title": "Plan Review Screen Test"
+  },
+  "records": null
+ },
+ "agy-plan-review": {
+  "status": {
+   "app": "antigravity",
+   "kind": "permission",
+   "msg": "Approve plan",
+   "state": "blocked",
+   "title": "Plan Review Screen Test"
+  },
+  "records": null
+ }
+}

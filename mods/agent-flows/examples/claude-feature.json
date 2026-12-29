@@ -1,0 +1,195 @@
+{
+  "version": 2,
+  "name": "Claude feature",
+  "description": "The steps of Full feature with Claude Code only: plan, check the plan, your approval, build a pull request, then review and fix until the Verifier approves.",
+  "nodes": [
+    {
+      "id": "request",
+      "kind": "request",
+      "x": 24,
+      "y": 114
+    },
+    {
+      "id": "planner",
+      "kind": "agent",
+      "x": 228,
+      "y": 44,
+      "template": "planner",
+      "runtime": "claude",
+      "model": "",
+      "effort": "",
+      "permission": "",
+      "tools": [],
+      "instructions": "",
+      "start": "together",
+      "busy": "hold"
+    },
+    {
+      "id": "plan-verifier",
+      "kind": "agent",
+      "x": 512,
+      "y": 114,
+      "title": "Plan verifier",
+      "template": "custom",
+      "runtime": "claude",
+      "model": "",
+      "effort": "",
+      "permission": "",
+      "tools": [],
+      "instructions": "You check a plan before the Builder gets it. You do not change the plan or the code.\n1. Read the original request and the plan. When this brief has a note from the person, it is their feedback on the plan from the Approval: read it too.\n2. Compare the plan with the request, that feedback and the code: what is missing, what nobody asked for, and which files or assumptions are wrong.\n3. Send exactly one output. When the plan is ready, send \"plan\" with the plan's path from the worktree root, unchanged, and leave out \"changes\". Else send \"changes\" with a list of the changes the Planner must make, and leave out \"plan\". Feedback that asks for an edit the plan does not have goes to the Planner on \"changes\".",
+      "start": "together",
+      "busy": "hold"
+    },
+    {
+      "id": "ok",
+      "kind": "gate",
+      "x": 776,
+      "y": 114
+    },
+    {
+      "id": "builder",
+      "kind": "agent",
+      "x": 60,
+      "y": 350,
+      "template": "builder",
+      "runtime": "claude",
+      "model": "",
+      "effort": "",
+      "permission": "",
+      "tools": [],
+      "instructions": "",
+      "start": "together",
+      "busy": "hold"
+    },
+    {
+      "id": "verifier",
+      "kind": "agent",
+      "x": 384,
+      "y": 350,
+      "template": "verifier",
+      "runtime": "claude",
+      "model": "",
+      "effort": "",
+      "permission": "",
+      "tools": [],
+      "instructions": "",
+      "start": "together",
+      "busy": "hold"
+    },
+    {
+      "id": "ready",
+      "kind": "end",
+      "x": 680,
+      "y": 362
+    }
+  ],
+  "wires": [
+    {
+      "id": "w1",
+      "from": "request",
+      "to": "planner",
+      "name": "request",
+      "type": "text",
+      "send": "",
+      "when": "",
+      "use": "",
+      "wait": true
+    },
+    {
+      "id": "w2",
+      "from": "planner",
+      "to": "plan-verifier",
+      "name": "plan",
+      "type": "plan",
+      "send": "The path of the plan file, from the worktree root.",
+      "when": "",
+      "use": "",
+      "wait": true
+    },
+    {
+      "id": "w7",
+      "from": "request",
+      "to": "plan-verifier",
+      "name": "original request",
+      "type": "text",
+      "send": "",
+      "when": "",
+      "use": "Check the plan against this request.",
+      "wait": true
+    },
+    {
+      "id": "w8",
+      "from": "plan-verifier",
+      "to": "ok",
+      "name": "plan",
+      "type": "plan",
+      "send": "The path of the verified plan file, from the worktree root.",
+      "when": "the plan is ready for approval",
+      "use": "",
+      "wait": true
+    },
+    {
+      "id": "w9",
+      "from": "plan-verifier",
+      "to": "planner",
+      "name": "changes",
+      "type": "changes",
+      "send": "Each change the Planner must make to the plan, one item each, with the file or assumption that is wrong.",
+      "when": "you found at least one change the Planner must make",
+      "use": "",
+      "wait": false,
+      "loop": {
+        "mode": "variable",
+        "max": 1
+      }
+    },
+    {
+      "id": "w3",
+      "from": "ok",
+      "to": "builder",
+      "name": "plan",
+      "type": "any",
+      "send": "",
+      "when": "",
+      "use": "",
+      "wait": true
+    },
+    {
+      "id": "w4",
+      "from": "builder",
+      "to": "verifier",
+      "name": "pr",
+      "type": "pr",
+      "send": "The URL of the pull request.",
+      "when": "",
+      "use": "",
+      "wait": true
+    },
+    {
+      "id": "w5",
+      "from": "verifier",
+      "to": "builder",
+      "name": "changes",
+      "type": "changes",
+      "send": "Each change: what, where, why, and how you found it.",
+      "when": "you ask for changes",
+      "use": "",
+      "wait": false,
+      "loop": {
+        "mode": "variable",
+        "max": 3
+      }
+    },
+    {
+      "id": "w6",
+      "from": "verifier",
+      "to": "ready",
+      "name": "approved",
+      "type": "pr",
+      "send": "The URL of the pull request you approve.",
+      "when": "you approve",
+      "use": "",
+      "wait": true
+    }
+  ]
+}

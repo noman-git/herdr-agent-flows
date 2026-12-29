@@ -1,0 +1,18 @@
+────────────────────────────────────────────────────────────
+> Call ask_question once now with one single-select question: 'Which store should the quota API use?' and options 'Redis (Recommended)', 'Memory', 'Postgres'. Use no other tool and read no files.
+  After the answer, reply only: Done.
+
+? Which store should the quota API use?
+
+Question
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+Question 1/1: Which store should the quota API use?
+
+  1. Redis (Recommended)
+> 2. Memory
+  3. Postgres
+  4. Write-in...
+
+  ↑/↓ Navigate · enter Select · esc Skip
+esc to cancel                                                                                                                                  auto · Gemini Helium · low · ⚑ 1 needs you · alt+[ agents
