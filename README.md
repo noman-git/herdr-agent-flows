@@ -21,7 +21,7 @@ The same workflow, made with the pilot in 12 inputs and by hand in 119. Each too
 
 ## Requirements
 
-- The Herdr desktop app. The mod is tested with Herdr 0.1.21 on macOS. On Linux (Ubuntu, Herdr 0.1.21) the tests pass, and starting a run, reading an agent's question, the process list and deleting a run work; pasting an image needs macOS. Windows is not tested.
+- The Herdr desktop app. The mod is tested with Herdr 0.1.21 on macOS. On Linux (Ubuntu, Herdr 0.1.21) the tests pass, and with Claude Code a whole run (plan, approval, build, review), an agent's question, the process list, the automatic clean-up and deleting a run work; pasting an image needs macOS. Windows is not tested.
 - `git`, and a git repository for runs in worktrees.
 - At least one agent program, installed and signed in. New nodes and 4 of the 5 examples use Claude Code. The pilot also uses Claude Code until you pick another program in its settings.
 - Node 22.24.0 or later as `node` in your PATH, for the 2 command-line tools in the mod's `tools/` folder that the pilot and the agents run, and for the tests. With Node 24, use 24.24.0 or later: these 2 are the versions with the security fixes of December 2026.
