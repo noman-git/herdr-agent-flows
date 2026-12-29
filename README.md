@@ -2,6 +2,10 @@
 
 A mod for the [Herdr](https://herdr.dev) desktop app that runs workflows of coding agents. You draw a workflow as nodes and wires on a canvas, a tab in a Herdr space, and run it on a git repository. Each agent works in its own terminal with the program, model and instructions you gave it. The mod gives each agent's result to the next one, and stops where you want to approve.
 
+[![Two recordings of the Agent Flows canvas, one above the other. Above, one message to the pilot makes a workflow with a Planner, a Plan verifier, an Approval, a Local Builder and a Local Reviewer. Below, the same workflow is made by hand. Both end with an approved plan.](docs/pilot-demo.gif)](docs/pilot-demo.mp4)
+
+The same workflow, made with the pilot in 12 inputs and by hand in 119. Each took about 2 minutes. The pilot is real and the node agents are simulated. The input is scripted, long instructions are pasted, and the recording plays at 2.7 times its real speed. The [MP4](docs/pilot-demo.mp4) has twice the resolution.
+
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/preview-light.png">
   <img alt="The Full feature example on a canvas: a request, a Planner, a Plan verifier, an approval, a Builder, a Verifier and a pull request" src="preview.png">
