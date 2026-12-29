@@ -20,7 +20,7 @@ A tab in a Herdr space becomes a canvas where you draw a workflow of coding agen
 
 **The home tab**, "Agent Flows" with no canvas: the title and a solid **New canvas** button, then the canvases by space, every run, and the processes of runs. With no canvas it says "No canvas yet. A canvas is a tab where you draw a workflow of agents and run it. Press New canvas to make one."
 
-**Dialogs**, centered on the window: New canvas (520 by 580), node settings (760 by 820), wire settings (680 by 620), pilot settings (680 by 600), canvas settings (680 by 680), a run's node (760 by 640), and a chat at 80% of the window with a 52px head over the agent's real terminal.
+**Dialogs**, centered on the window: New canvas (520 wide), node settings (760 wide), wire settings (680 wide), pilot settings (680 wide), canvas settings (680 wide), a run's node (760 wide), and a chat. All but the chat use 80% of the window height, and their title and buttons stay in view while the content between them scrolls. The chat is at 80% of the window with a 52px head over the agent's real terminal.
 
 All colors are theme colors, so dark and light themes both work. Only frames have fixed colors: `#6ea8fe`, `#e5b440`, `#3fae6a`, `#f0787c`, `#b392f0` and `#2fb5a0`.
 

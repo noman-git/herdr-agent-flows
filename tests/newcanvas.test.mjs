@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { callsOf, host, reset } from "herdr";
 import { findId, walk } from "gpui-kit";
 import { fakeFiles } from "./support/fs.mjs";
@@ -99,6 +100,29 @@ test("New canvas checks a typed folder after the box changes, and shows no warni
   await settle();
   const block = findId(nc.render(tones), "new-canvas-git");
   assert.ok(textsOf(block).includes("~/acme-work is not in a git repository. Runs in worktrees fail there. Pick one of its git repositories:"));
+  reset();
+});
+
+test("New canvas takes 80% of the window height, and only its body scrolls: the title, an error and the buttons stay beside it", async () => {
+  const { overlay } = JSON.parse(readFileSync(new URL("../mods/agent-flows/mod.json", import.meta.url), "utf8"));
+  assert.deepEqual(overlay, { kind: "dialog", width: 520, height: 0.8 });
+  const { nc, cx, settle } = await dialogIn("/home/me/acme-work", ["/home/me/acme-work/acme-api"]);
+  const has = (el, ...call) => el.calls.some((c) => JSON.stringify(c) === JSON.stringify(call));
+  findId(nc.render(tones), "new-canvas-create").handlers.on_click({}, cx);
+  await settle();
+  assert.ok(nc.error, "Create with no name gives an error");
+  const root = nc.render(tones), body = findId(root, "new-canvas-body");
+  assert.deepEqual(walk(root).filter((e) => has(e, "overflow_y_scroll")).map((e) => e.$id), ["new-canvas-body"]);
+  assert.ok(has(body, "flex_1") && has(body, "min_h", 0));
+  assert.ok(findId(body, "new-canvas-git"), "the warning is in the body");
+  for (const row of body.kids) assert.ok(has(row, "flex_none"), `${row.$id ?? textsOf(row)[0]} keeps its height`);
+  const name = body.kids.find((e) => e.$id === "new-canvas-name");
+  assert.ok(has(name, "h", 34), "the Name field is a row of the body with its own height");
+  assert.deepEqual(root.kids.map((e) => e.$id), ["new-canvas-title", "new-canvas-body", "new-canvas-foot"]);
+  for (const id of ["new-canvas-title", "new-canvas-foot"]) assert.ok(has(findId(root, id), "flex_none"), `${id} does not shrink`);
+  const foot = findId(root, "new-canvas-foot");
+  assert.deepEqual(textsOf(findId(foot, "new-canvas-error")), [nc.error]);
+  assert.ok(findId(foot, "new-canvas-cancel") && findId(foot, "new-canvas-create"));
   reset();
 });
 

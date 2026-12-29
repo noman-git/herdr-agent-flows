@@ -51,7 +51,7 @@ const webUrl = (value) => (typeof value === "string" && /^https?:\/\/\S+$/.test(
 
 /** Opens the dialog of node `node` of run `run`: `{run, node, canvas, runsDir}`. */
 export function openNodeDialog(spec) {
-  openOverlay({ mod: MOD, props: { node: spec }, kind: "dialog", modal: true, width: 760, height: 640 });
+  openOverlay({ mod: MOD, props: { node: spec }, kind: "dialog", modal: true, width: 760, height: 0.8 });
 }
 
 const MARK = { request: "IN", gate: "OK", end: "PR" };
@@ -211,7 +211,7 @@ export class NodeDialog {
     const st = left ? { text: left.action === "send" ? "Changes sent" : "Run continued", ink: live ? "accent" : "muted" } : stateOf(def, n, run.status);
     const lead = def.kind === "agent" ? agentIcon(t, def.runtime, 22)
       : div().w(30).h(30).rounded(8).bg(t.hover).flex().items_center().justify_center().text_size(11).font_weight(700).text_color(t.blocked).child(MARK[def.kind] ?? "");
-    root.child(h_flex().px(20).py(14).gap(12).items_center().border_b(1).border_color(t.border)
+    root.child(h_flex().id("node-dialog-head").flex_none().px(20).py(14).gap(12).items_center().border_b(1).border_color(t.border)
       .child(lead)
       .child(v_flex().min_w(0).child(div().text_size(15).font_weight(600).child(titleOf(def)))
         .child(div().text_size(12).text_color(t.muted).whitespace_nowrap().overflow_hidden().text_ellipsis().child(oneLine(`Run #${run.number} · ${run.text}`))))
@@ -232,7 +232,7 @@ export class NodeDialog {
       else body.child(div().text_size(13).text_color(t.muted).child(st.text || "Nothing has reached it yet."));
     }
     root.child(body);
-    if (foot.length) root.child(h_flex().px(20).py(14).gap(8).items_center().justify_end().border_t(1).border_color(t.border).children(foot));
+    if (foot.length) root.child(h_flex().id("node-dialog-foot").flex_none().px(20).py(14).gap(8).items_center().justify_end().border_t(1).border_color(t.border).children(foot));
     return root;
   }
 

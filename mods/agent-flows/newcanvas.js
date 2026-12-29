@@ -1,6 +1,7 @@
 // The New canvas dialog: the canvas's name, the folder where its agents work, and what it starts from. Create writes
 // the canvas file and opens its tab in the space. The + menu and the palette open it as an Agent Flows overlay. A
-// folder that is not in a git repository gets a warning under the folder row, with the git repositories below it.
+// folder that is not in a git repository gets a warning under the folder row, with the git repositories below it. The
+// title, an error and the buttons stay in view at each window height; the content between them scrolls.
 
 import { div } from "gpui-kit";
 import { InputState, h_flex, v_flex } from "gpui-base";
@@ -143,41 +144,44 @@ export class NewCanvas {
 
   render(t, cx) {
     const space = this.space;
-    const box = v_flex().id("new-canvas").size_full().p(22).gap(12).bg(t.popover ?? t.background).text_color(t.foreground)
-      .child(div().font_weight(600).text_size(16).child(`New canvas in ${space?.name ?? "this space"}`))
-      .child(label("Name"))
-      .child(field("new-canvas-name", this.name, { height: 34 }))
-      .child(label("Folder: where its agents and sessions work"))
-      .child(h_flex().gap(8).items_center()
-        .child(div().flex_1().min_w(0).child(field("new-canvas-folder", this.folder, { height: 34 })))
-        .child(button("new-canvas-choose", "Choose…", (_e, cx) => cx.spawn(async (cx) => {
-          const start = expand(this.folder.value().trim()) || this.shownDir || home();
-          const dir = await pickFolderAt(start, "Where the canvas's agents work");
-          if (dir) this.setFolder(short(dir), cx);
-          if (dir && !this.name.value().trim()) this.name.set_value(dir.split("/").filter(Boolean).pop() ?? "");
-          cx.notify();
-        }))));
-    if (this.notGit()) box.child(gitWarning(t, "new-canvas-git", this.folder.value().trim(), this.place.place, (folder, cx) => this.setFolder(folder, cx)));
+    const body = v_flex().id("new-canvas-body").flex_1().min_h(0).gap(12).overflow_y_scroll();
+    // flex_none keeps each row at its own height: without it, a short body makes the Name field lower before it scrolls.
+    const add = (el) => body.child(el.flex_none());
+    add(label("Name"));
+    add(field("new-canvas-name", this.name, { height: 34 }));
+    add(label("Folder: where its agents and sessions work"));
+    add(h_flex().gap(8).items_center()
+      .child(div().flex_1().min_w(0).child(field("new-canvas-folder", this.folder, { height: 34 })))
+      .child(button("new-canvas-choose", "Choose…", (_e, cx) => cx.spawn(async (cx) => {
+        const start = expand(this.folder.value().trim()) || this.shownDir || home();
+        const dir = await pickFolderAt(start, "Where the canvas's agents work");
+        if (dir) this.setFolder(short(dir), cx);
+        if (dir && !this.name.value().trim()) this.name.set_value(dir.split("/").filter(Boolean).pop() ?? "");
+        cx.notify();
+      }))));
+    if (this.notGit()) add(gitWarning(t, "new-canvas-git", this.folder.value().trim(), this.place.place, (folder, cx) => this.setFolder(folder, cx)));
     if (!this.shownDir) this.fill();
     const recent = recentFolders(this.shownDir || space?.folder || "", this.canvases);
     if (recent.length) {
-      box.child(h_flex().gap(6).flex_wrap().items_center().child(div().text_size(12).text_color(t.muted).child("Recent"))
+      add(h_flex().gap(6).flex_wrap().items_center().child(div().text_size(12).text_color(t.muted).child("Recent"))
         .children(recent.map((f, i) => pill(`new-canvas-recent-${i}`, short(f), expand(this.folder.value().trim()) === f, (_e, cx) => this.setFolder(short(f), cx)))));
     }
-    box.child(label("Start from"))
-      .child(h_flex().gap(6).flex_wrap()
-        .child(pill("new-canvas-blank", "Blank", !this.from, (_e, cx) => { this.from = ""; cx.notify(); }))
-        .children(this.templates.map((x) => pill(`new-canvas-from-${x.slug}`, x.name, this.from === x.slug, (_e, cx) => { this.from = x.slug; cx.notify(); }, { note: "example" }))))
-      .child(div().text_size(12).text_color(t.muted).child("The space's folder is picked first: its own, else the git repository of its first terminal. A git repository lets each run work in its own worktree."));
-    if (this.error) box.child(div().text_size(12.5).text_color(t.blocked).child(this.error));
-    box.child(div().flex_1())
-      .child(h_flex().justify_end().gap(8)
-        .child(button("new-canvas-cancel", "Cancel", () => closeOverlay(this.overlay)))
-        .child(button("new-canvas-create", "Create canvas", (_e, cx) => cx.spawn(async (cx) => {
-          this.error = "";
-          await this.create().catch((e) => { this.error = e.message; });
-          cx.notify();
-        }), { solid: true, disabled: !this.loaded })));
-    return box;
+    add(label("Start from"));
+    add(h_flex().gap(6).flex_wrap()
+      .child(pill("new-canvas-blank", "Blank", !this.from, (_e, cx) => { this.from = ""; cx.notify(); }))
+      .children(this.templates.map((x) => pill(`new-canvas-from-${x.slug}`, x.name, this.from === x.slug, (_e, cx) => { this.from = x.slug; cx.notify(); }, { note: "example" }))));
+    add(div().text_size(12).text_color(t.muted).child("The space's folder is picked first: its own, else the git repository of its first terminal. A git repository lets each run work in its own worktree."));
+    const foot = v_flex().id("new-canvas-foot").flex_none().gap(12);
+    if (this.error) foot.child(div().id("new-canvas-error").text_size(12.5).text_color(t.blocked).child(this.error));
+    foot.child(h_flex().justify_end().gap(8)
+      .child(button("new-canvas-cancel", "Cancel", () => closeOverlay(this.overlay)))
+      .child(button("new-canvas-create", "Create canvas", (_e, cx) => cx.spawn(async (cx) => {
+        this.error = "";
+        await this.create().catch((e) => { this.error = e.message; });
+        cx.notify();
+      }), { solid: true, disabled: !this.loaded })));
+    return v_flex().id("new-canvas").size_full().p(22).gap(12).bg(t.popover ?? t.background).text_color(t.foreground)
+      .child(div().id("new-canvas-title").flex_none().font_weight(600).text_size(16).child(`New canvas in ${space?.name ?? "this space"}`))
+      .child(body).child(foot);
   }
 }

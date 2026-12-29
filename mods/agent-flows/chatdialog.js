@@ -39,7 +39,7 @@ const STATUS = {
  */
 export async function openChat(spec, cx, still = () => true) {
   if (!still()) return null;
-  if (spec.gone) return openOverlay({ kind: "dialog", width: 640, height: spec.gone === "session" ? 330 : 280, mod: MOD, props: { chat: spec } });
+  if (spec.gone) return openOverlay({ kind: "dialog", width: 640, height: 0.5, mod: MOD, props: { chat: spec } });
   const address = spec.terminal;
   if (!address) return null;
   for (let waited = 0; waited < 5000 && still() && !(terminals() ?? []).some((t) => t.address === address && t.state === "live"); waited += 250) await cx.sleep(250);
@@ -153,32 +153,36 @@ export class ChatHead {
     return row.child(iconButton("chat-close", "close", tip, () => this.close()));
   }
 
-  /** Why an ended agent's chat cannot open, and what to do: continue the run, or make its worktree again. */
+  /**
+   * Why an ended agent's chat cannot open, and what to do: continue the run, or make its worktree again. The text and
+   * the note scroll; the buttons below them stay in view.
+   */
   gone(t) {
     const s = this.spec;
-    const p = (text) => div().text_size(13.5).line_height(1.5).text_color(t.muted).child(text);
-    const body = v_flex().id("chat-gone").flex_1().min_h(0).px(24).py(20).gap(10).text_color(t.foreground);
-    const row = h_flex().gap(8).pt(6);
+    const p = (text) => div().text_size(13.5).line_height(1.5).text_color(t.muted).flex_none().child(text);
+    const title = (text) => div().text_size(15).font_weight(600).flex_none().child(text);
+    const body = v_flex().id("chat-gone").flex_1().min_h(0).px(24).pt(20).gap(10).overflow_y_scroll();
+    const row = h_flex().id("chat-gone-actions").flex_none().px(24).pt(16).pb(20).gap(8);
     if (s.gone === "session") {
-      body.child(div().text_size(15).font_weight(600).child(`${s.title}'s session is gone`))
+      body.child(title(`${s.title}'s session is gone`))
         .child(p("Claude Code deletes a session some days after its last change (cleanupPeriodDays in its settings, 30 by default), so this chat cannot open again."))
         .child(p(`The run's ${s.branch ? `branch ${s.branch}, its ` : ""}briefs and reports are still there. Give the ${s.title} new instructions to start a new agent with a new brief.`))
-        .child(field("chat-gone-note", this.note, { height: 36 }));
+        .child(field("chat-gone-note", this.note, { height: 36 }).flex_none());
       row.child(button("chat-gone-continue", `Continue at ${s.title}`, () => this.continueRun(), { solid: true, disabled: !this.note?.value().trim() }));
     } else if (s.where === "folder") {
-      body.child(div().text_size(15).font_weight(600).child(`Run #${s.number}'s folder is gone`))
+      body.child(title(`Run #${s.number}'s folder is gone`))
         .child(p(`${s.worktree} is not there, and the session opens only in its own folder.`));
     } else {
-      body.child(div().text_size(15).font_weight(600).child(`Run #${s.number}'s worktree is gone`))
+      body.child(title(`Run #${s.number}'s worktree is gone`))
         .child(p(`${s.worktree} is not there, and the session opens only in its own folder.`))
         .child(p(`Make the worktree again from the branch ${s.branch}, then the session opens.`));
       row.child(button("chat-gone-reopen", "Make the worktree again and open", () => this.ask("reopen"), { solid: true }));
     }
-    return body.child(row.child(button("chat-gone-close", "Close", () => this.close())));
+    return [body, row.child(button("chat-gone-close", "Close", () => this.close()))];
   }
 
   render(t) {
     if (!this.spec.gone) return this.head(t);
-    return v_flex().id("chat-dialog").size_full().bg(t.background).text_color(t.foreground).child(this.head(t)).child(this.gone(t));
+    return v_flex().id("chat-dialog").size_full().bg(t.background).text_color(t.foreground).child(this.head(t)).children(this.gone(t));
   }
 }

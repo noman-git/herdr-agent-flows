@@ -1,4 +1,4 @@
-// The settings dialog: one dialog centered on the Herdr window, of a fixed size, for a node, a wire, the pilot or the
+// The settings dialog: one dialog centered on the Herdr window, 80% of its height, for a node, a wire, the pilot or the
 // canvas. A gear opens it (openSettings) with the values to edit in its props; Save writes them to the shared key
 // SAVED with the dialog's token and closes it, and the canvas tab that opened it applies them as one edit, so Undo
 // takes them back. A drop-down shows its list under its row. The agent icons are Herdr's own (knownAgents, in ui.js).
@@ -18,7 +18,8 @@ import { MOD, sharedKey } from "./modname.js";
 /** The shared key a saved dialog writes: `{token, canvas, kind, id, values, action}`. */
 export const SAVED = sharedKey("settings.saved");
 
-const SIZE = { node: { width: 760, height: 820 }, wire: { width: 680, height: 620 }, pilot: { width: 680, height: 600 }, canvas: { width: 680, height: 680 } };
+/** A height up to 1 is a share of the window: the title and the buttons stay in view in a short window, and the body scrolls. */
+const SIZE = { node: { width: 760, height: 0.8 }, wire: { width: 680, height: 0.8 }, pilot: { width: 680, height: 0.8 }, canvas: { width: 680, height: 0.8 } };
 /** How long the canvas settings wait after the Folder box changes before they check the folder again. */
 export const FOLDER_WAIT_MS = 400;
 const STARTS = CHOICES.start;
