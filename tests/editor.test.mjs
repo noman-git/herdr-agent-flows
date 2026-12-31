@@ -9,6 +9,7 @@ import { History, nodeBox } from "../mods/agent-flows/editing.js";
 import { runnerOf, sectionFor } from "./support/runs.mjs";
 import { walk } from "gpui-kit";
 import { fakeFiles } from "./support/fs.mjs";
+import { blankDraft, draftWorld, largeDraft } from "./support/newdraft.mjs";
 import { pilotPaths } from "../mods/agent-flows/pilot.js";
 import { basePath, keepBase, readBase, removeDraft } from "../mods/agent-flows/draftbase.js";
 
@@ -478,6 +479,23 @@ function replyRun(number, id, text, asks) {
   Object.assign(run.nodes[id], { state: "needs", seen: "idle", asks: false, ask: null, problem: "waits", reply: { id: `${number}:1:1`, text, asks } });
   return run;
 }
+
+test("the card of an interrupted node says so and always has Ask for the report, with no last message and with a question", async () => {
+  reset();
+  for (const [text, asks] of [["", false], [REPLY_ASKS, true]]) {
+    const run = replyRun(14, "builder", text, asks);
+    run.nodes.builder.reply.interrupted = true;
+    const { ed, routed } = askingEditor([run]);
+    ed.syncReplies();
+    const all = walk(ed.render(t, focus, null)), card = all.find((e) => e.$id === "reply-14-builder");
+    assert.ok(texts(card).includes("Builder was interrupted"));
+    assert.ok(texts(all.find((e) => e.$id === "run-14-builder")).includes("● interrupted"));
+    assert.equal(ed.runWords(run), "Builder was interrupted");
+    walk(card).find((e) => e.$id === "reply-report-14-builder").handlers.on_mouse_down({}, { stop_propagation() {}, notify() {}, spawn() {} });
+    await new Promise((ok) => setImmediate(ok));
+    assert.equal(routed[0].action, "tell");
+  }
+});
 
 test("a node that waits for your reply shows a card with the last message, a reply field, Send and Chat; Ask for the report only when it asks nothing", async () => {
   reset();
@@ -3248,5 +3266,82 @@ test("a node whose background work runs has the working color, no card, and the 
   assert.equal(call(node, "border_color")[0], t.working);
   assert.ok(all.some((e) => e.kids.includes("◐ Builder works in the background: 1 task")));
   assert.ok(!all.some((e) => /^reply-/.test(e.$id ?? "")));
+  reset();
+});
+
+test("Save canvas and ⌘↵ each save a new canvas with 1 or 2 Requests and no change, with the name you typed", async () => {
+  for (const n of [1, 2]) for (const act of ["click", "key"]) {
+    const w = await draftWorld(blankDraft(n)), where = `${n} with ${act}`;
+    w.v.name.set_value("Acme Handbook");
+    if (act === "click") assert.equal(await w.click("pilot-keep"), true, where);
+    else await w.key();
+    assert.deepEqual(w.made(), ["acme-handbook.json"], where);
+    const made = w.disk("acme-handbook.json");
+    assert.deepEqual([made.name, made.folder, made.nodes.map((x) => x.id), made.wires], ["Acme Handbook", "/w/acme-docs", blankDraft(n).nodes.map((x) => x.id), []], where);
+    assert.equal(w.v.phase, "idle", where);
+    assert.deepEqual(callsOf("run").filter(([x]) => x === "tab.new").map(([, a]) => a.props.canvas), ["acme-handbook"], where);
+  }
+  reset();
+});
+
+test("⌘↵ after Drop all on a new canvas saves only its Request, and a second ⌘↵ while it saves does nothing", async () => {
+  const w = await draftWorld(largeDraft());
+  await w.click("pilot-all");
+  assert.equal(w.v.kept.size, 0);
+  w.ed.key({ keystroke: "cmd-enter" }, w.cx);
+  const first = w.cx.last;
+  assert.equal(w.v.canKeep, false, "the save holds the bar");
+  w.ed.key({ keystroke: "cmd-enter" }, w.cx);
+  assert.equal(w.cx.last, first, "no second save");
+  await first;
+  assert.deepEqual(w.made(), ["acme-docs.json"]);
+  assert.deepEqual([w.disk("acme-docs.json").nodes.map((n) => n.id), w.disk("acme-docs.json").wires], [["request-1"], []]);
+  reset();
+});
+
+test("a saved canvas with every change dropped has Keep off, and ⌘↵ writes nothing", async () => {
+  const w = await draftWorld(largeDraft(), { saved: blankDraft(1) });
+  const before = w.files.get("/d/workflows/acme-docs.json");
+  assert.ok(w.piece("pilot-keep").handlers.on_click, "Keep is on with its changes kept");
+  await w.click("pilot-all");
+  assert.equal(await w.click("pilot-keep"), false);
+  await w.key();
+  assert.equal(w.files.get("/d/workflows/acme-docs.json"), before);
+  assert.equal(w.v.phase, "review");
+  assert.ok(w.says().includes("0 of 2 kept"));
+  assert.equal(w.piece("pilot-review-about"), null);
+  reset();
+});
+
+test("fit() centers a new canvas with no change in the whole width, and leaves room for the list of a larger one", async () => {
+  const middle = (w) => {
+    w.ed.fit();
+    const boxes = w.v.display().flow.nodes.map(nodeBox);
+    const left = Math.min(...boxes.map((b) => b.x)), right = Math.max(...boxes.map((b) => b.x + b.w));
+    return Math.round((((left + right) / 2) + w.ed.pan.x) * w.ed.zoom);
+  };
+  assert.equal(middle(await draftWorld(blankDraft(1))), 700);
+  assert.equal(middle(await draftWorld(largeDraft())), 500);
+  reset();
+});
+
+test("Drop all on a new canvas moves the nodes under the higher bar, and leaves a canvas that you moved", async () => {
+  const w = await draftWorld(largeDraft());
+  const topOf = () => { w.says(); return Math.min(...w.v.display().flow.nodes.map((n) => w.ed.toScreen(n).y)); };
+  const free = () => assert.ok(topOf() >= w.v.barBottom() - 8, `${topOf()} is under the bar of ${w.v.barBottom()}`);
+  const first = topOf();
+  free();
+  await w.click("pilot-all");
+  free();
+  assert.ok(topOf() > first);
+  await w.click("pilot-keep-0");
+  assert.equal(topOf(), first, "the first change that you keep takes the line away");
+  await w.click("pilot-drop-0");
+  free();
+  w.ed.autoFit = false;
+  const pan = { ...w.ed.pan };
+  await w.click("pilot-all");
+  w.says();
+  assert.deepEqual(w.ed.pan, pan);
   reset();
 });

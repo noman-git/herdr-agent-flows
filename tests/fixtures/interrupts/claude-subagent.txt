@@ -1,0 +1,13 @@
+ ▝▝   ▝▝   /work/acme-api
+❯ Check the quotas.
+⏺ Agent(Check acme quotas)
+  ⎿  Backgrounded agent (↓ to manage · ctrl+o to expand)
+⏺ Waiting on the acme quota agent. Waiting on the acme quota agent. Waiting on the acme quota agent. Waiting on the acme quota agent. Waitin
+  Waiting on the acme quota agent. Waiting on the acme quota agent. Waiting on the acme quota agent.
+∷ Interrupted · What should Claude do instead?
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← 1 agent · ↓ to manage
+  ⏺ main
+  ◯ general-purpose  Check acme quotas                                                                                                      

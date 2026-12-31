@@ -4,6 +4,7 @@
 
 import { QUIET_MINUTES, bottomLines, clipText, defineAdapter, perm, tailBlocks, waitAsk } from "./base.js";
 import { dialogAnswering, dialogKeys, dialogStill, joined, lastLine, lineAbove, openAsk, optionRows, withKeys } from "./dialog.js";
+import { endWork, runningWork, startWork } from "./background.js";
 import { entries } from "../sessionstate.js";
 import { isStop, resetsOf } from "../agentstate.js";
 
@@ -92,8 +93,11 @@ export function slimCodexEntry(e) {
     if (p.type === "user_message" || p.type === "agent_message") {
       return { type: e.type, timestamp: e.timestamp, payload: { type: p.type, message: String(p.message ?? p.text ?? "").trim() } };
     }
-    if (p.type === "error" || p.type === "stream_error" || p.type === "turn_aborted") {
-      return { type: e.type, timestamp: e.timestamp, payload: { type: p.type, message: String(p.message ?? p.reason ?? p.error ?? "").trim() } };
+    if (p.type === "turn_aborted") {
+      return { type: e.type, timestamp: e.timestamp, payload: { type: p.type, turn_id: p.turn_id ?? "", reason: String(p.reason ?? "").trim(), message: String(p.message ?? p.error ?? "").trim() } };
+    }
+    if (p.type === "error" || p.type === "stream_error") {
+      return { type: e.type, timestamp: e.timestamp, payload: { type: p.type, message: String(p.message ?? p.error ?? "").trim() } };
     }
     if (p.type === "task_complete" || p.type === "turn_complete" || p.type === "task_started") {
       return { type: e.type, timestamp: e.timestamp, payload: { type: p.type, last_agent_message: String(p.last_agent_message ?? "").trim() } };
@@ -240,7 +244,46 @@ export function codexAsk(status, screen = "", list = []) {
   return openAsk({ kind: d.kind, header: title, text: text || title, options });
 }
 
-/** Signals extracted from Codex rollout JSONL entries since the last user input. */
+/** True for the entry of a turn that Esc stopped. Another reason, such as "replaced", is no stop and no API error. */
+const codexStop = (e) => e?.type === "event_msg" && e.payload?.type === "turn_aborted" && e.payload.reason === "interrupted";
+
+/**
+ * The Esc that stopped the turn the rollout ends with (see `interrupt` in base.js). The rollout of a forked subagent
+ * starts with a copy of its parent's turn, which ends in a turn_aborted: the subagent's own task_started comes after it.
+ */
+export function codexInterrupt(list) {
+  let stop = null;
+  for (const e of list ?? []) {
+    const p = e?.payload ?? {};
+    if (codexStop(e)) stop = { id: String(p.turn_id || e.timestamp || ""), at: Date.parse(e.timestamp) };
+    else if (isUserEntry(e) ? userTextOf(e) : p.type === "task_started" || /_call$/.test(p.type ?? "") || assistantTextOf(e)) stop = null;
+  }
+  return stop;
+}
+
+/** Where a tool's output says that its command runs on: after exec_command's own first lines, not in the command's text. */
+const RUNS_ON = /^(?:Chunk ID: .*\n)?Wall time: .*\nProcess running with session ID (\d+)(?:\n|$)/;
+
+/**
+ * Reads the background work of Codex rollout entries into `state` (background.js): commands that run on after their tool
+ * call ended, by process id, and subagents, by thread id. The end of neither starts a new turn, so it ends the work at once.
+ */
+export function applyCodexBackground(state, list) {
+  for (const e of list ?? []) {
+    const p = e?.payload ?? {}, item = p.item ?? {}, at = Date.parse(e?.timestamp);
+    if (e?.type === "response_item" && /^(function|custom_tool)_call_output$/.test(p.type ?? "")) {
+      const out = Array.isArray(p.output) ? p.output[0]?.text : p.output, id = RUNS_ON.exec(String(out ?? ""))?.[1];
+      if (id && !state.tasks.has(`command ${id}`)) startWork(state, `command ${id}`, at, { label: "command" });
+    } else if (e?.type === "event_msg" && p.type === "item_completed") {
+      if (item.type === "CommandExecution") endWork(state, `command ${item.process_id}`);
+      else if (item.type === "SubAgentActivity" && ["started", "interacted"].includes(item.kind)) startWork(state, item.agent_thread_id, at, { label: String(item.agent_path ?? "").split("/").pop() || "agent" });
+      else if (item.type === "SubAgentActivity") endWork(state, item.agent_thread_id);
+    }
+  }
+  return state;
+}
+
+/** Signals extracted from Codex rollout JSONL entries since the last user input, or since an Esc that stopped the turn. */
 export function codexSignals(list) {
   let error = null, last = "", tries = 0;
   const pending = new Map();
@@ -253,7 +296,12 @@ export function codexSignals(list) {
       continue;
     }
     const p = e?.payload ?? {};
-    if (e?.type === "response_item") {
+    if (codexStop(e)) {
+      error = null;
+      tries = 0;
+      pending.clear();
+      last = "";
+    } else if (e?.type === "response_item") {
       if (p.type === "function_call" || p.type === "custom_tool_call") {
         const label = p.label || codexToolWords(p);
         pending.set(p.call_id || `${pending.size}`, label);
@@ -270,7 +318,7 @@ export function codexSignals(list) {
         const text = String(p.message || "Stream error").trim();
         error = { text, error: "stream_error" };
       } else if (p.type === "error" || (p.type === "turn_aborted" && p.message && !/interrupt|cancel/i.test(p.message))) {
-        const text = String(p.message || p.reason || "API error").trim();
+        const text = String(p.message || "API error").trim();
         error = { text, error: String(p.type) };
       } else if (p.type === "agent_message" && assistantTextOf(e)) {
         error = null;
@@ -285,7 +333,7 @@ export function codexSignals(list) {
 
 /**
  * Codex session state from rollout JSONL entries and Herdr terminal status:
- * asks, waits (including directory trust prompt), error, stuck, working, answered, or idle.
+ * asks, waits (including directory trust prompt), error, stuck, stopped, working, answered, or idle.
  */
 export function codexSessionState(list, status = null, screen = "") {
   let answer = null, at = null;
@@ -298,6 +346,7 @@ export function codexSessionState(list, status = null, screen = "") {
       continue;
     }
     const p = e?.payload ?? {};
+    if (codexStop(e)) pending.clear();
     if (e?.type === "response_item") {
       if (p.type === "function_call" || p.type === "custom_tool_call") {
         pending.set(p.call_id || `${pending.size}`, p.label || codexToolWords(p));
@@ -322,6 +371,8 @@ export function codexSessionState(list, status = null, screen = "") {
   if (ask) return ask;
   const api = codexAgentState({ status, screen, entries: list });
   if (api && api.kind !== "retrying") return { state: isStop(api) ? "error" : "stuck", agent: api };
+  const stop = codexInterrupt(list);
+  if (stop) return { state: "stopped", ...stop, text: answer ?? "" };
   const running = [...pending.values()].pop() ?? "";
   if (busy || (!settled && running)) return { state: "working", text: running };
   if (answer) return { state: "answered", text: answer, at };
@@ -388,7 +439,7 @@ export function cleanCodexTranscript(list, maxBytes = 16000) {
           blocks.push(`Assistant: ${clipText(text, 2000)}`);
         }
       } else if (p.type === "error" || p.type === "stream_error" || p.type === "turn_aborted") {
-        const text = String(p.message ?? p.reason ?? "").trim();
+        const text = codexStop(e) ? "" : String(p.message || p.reason || "").trim();
         if (text) blocks.push(`Error: ${clipText(text, 500)}`);
       }
     }
@@ -455,6 +506,13 @@ export const codexAdapter = defineAdapter({
   slimEntry: slimCodexEntry,
   transcriptSignals: codexSignals,
   sessionState: codexSessionState,
+  interrupt: codexInterrupt,
+  backgroundLines: {
+    types: '"type": ?"(event_msg|response_item)"',
+    keys: 'Process running with session ID [0-9]|"type": ?"(CommandExecution|SubAgentActivity)"',
+  },
+  applyBackgroundEntries: applyCodexBackground,
+  backgroundWork: runningWork,
   agentState: codexAgentState,
   mayAsk: (state) => state !== "working" && state !== "error",
   nodeAsk: codexAsk,

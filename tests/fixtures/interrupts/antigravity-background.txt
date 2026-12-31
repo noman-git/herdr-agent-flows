@@ -1,0 +1,14 @@
+  sent 14,000 requests in four minutes. The API gateway had let every request through because the counter cache had reset during a deploy. A
+  enforcement needed a dedicated test suite that ran on every pull request.
+  The suite covered five areas: fixed window counters, sliding window counters, burst limits, tenant isolation, and clock drift. Every area 
+  a tenant had a limit of 100 requests per minute, the test expected exactly 100 responses with HTTP status 200 and the rest with HTTP statu
+  Nadia stared at the number in the log. Tenant alpha had sent 500 concurrent requests against a limit of 400. The API had returned 200 for 
+  She ran the test locally to see if it failed on her machine. The terminal scrolled through setup lines, started a local Redis instance in 
+  concurrent workers. Three seconds later, the test passed. All 400 allowed
+  ⎿  Interrupted · What should Antigravity CLI do instead?
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ● [17:53:44] sleep 50 running
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+? for shortcuts                                                                                                                             

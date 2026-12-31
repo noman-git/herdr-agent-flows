@@ -10,11 +10,13 @@ import { uuid } from "./library.js";
 import { gitPlace } from "./runner.js";
 import { parseStatus, pilotArgv, pilotBrief, pilotName, pilotPaths, pilotPrompt, requestMessage, startMessage } from "./pilot.js";
 import { TEMPLATES } from "./templates.js";
+import { newWork } from "./runtimes/background.js";
 import { isLinux } from "./platform.js";
 import { DEFAULT_RUNTIME, RUNTIMES, adapterOf, isShell, programRow, runtimeOf } from "./runtimes.js";
 import { statusFrom } from "./runtimes/base.js";
 import { plain } from "./queue.js";
 import { STALL_MS, Steps } from "./steps.js";
+import { atRest, turnOf } from "./turn.js";
 
 const READY_MS = 30000;
 const BLOCKED_MS = 600000;
@@ -82,13 +84,16 @@ export async function findTranscript(folders, id, opts = {}) {
   return found?.path ?? null;
 }
 
+/** How much of a transcript's new part transcriptsGrowth reads: its end, so a longer part has a gap before it. */
+export const GROWTH_BYTES = 65536;
+
 /**
  * What each transcript file in `list` ({path, from}) got after its first `from` bytes, at most `bytes` of it, all in
- * one command (macOS's stat takes -f and a format, GNU's -c, so the script tries both): for each, `{size, text}`, with text "" when the size is `from`, or null when the file cannot be read.
+ * one command (GNU's stat takes -c and a format, macOS's -f; -c comes first, as macOS's refuses it, and GNU's reads the format after -f as a file): for each, `{size, text}`, with text "" when the size is `from`, or null when the file cannot be read.
  */
-export async function transcriptsGrowth(list, bytes = 65536) {
+export async function transcriptsGrowth(list, bytes = GROWTH_BYTES) {
   if (!list.length) return [];
-  const script = 'b=$1; shift; while [ $# -gt 1 ]; do s=$(/usr/bin/stat -f %z "$1" 2>/dev/null) || s=$(/usr/bin/stat -c %s "$1" 2>/dev/null) || s=-1; printf "\\001AF %s\\n" "$s"; if [ "$s" != -1 ] && [ "$s" -gt "$2" ]; then /usr/bin/tail -c "+$(( $2 + 1 ))" "$1" | /usr/bin/tail -c "$b"; fi; shift 2; done';
+  const script = 'b=$1; shift; while [ $# -gt 1 ]; do s=$(/usr/bin/stat -c %s -- "$1" 2>/dev/null) || s=$(/usr/bin/stat -f %z -- "$1" 2>/dev/null) || s=-1; printf "\\001AF %s\\n" "$s"; if [ "$s" != -1 ] && [ "$s" -gt "$2" ]; then /usr/bin/tail -c "+$(( $2 + 1 ))" "$1" | /usr/bin/tail -c "$b"; fi; shift 2; done';
   const r = await exec("/bin/sh", ["-c", script, "sh", String(bytes), ...list.flatMap((x) => [x.path, String(Math.max(0, x.from ?? 0))])], { timeout: 10000 });
   if (r.code !== 0) return list.map(() => null);
   const parts = r.stdout.split("\u0001AF ").slice(1);
@@ -114,7 +119,7 @@ export const BACKGROUND_MS = 2000;
  * to `from`, as tail reads a byte at a time there. With `most`, it reads at most that many bytes.
  */
 export async function scanBackgroundGrowth({ path, from = 0, most = null }, { types, keys }) {
-  const script = 's=$(/usr/bin/stat -f "%z %m" -- "$1" 2>/dev/null) || s=$(/usr/bin/stat -c "%s %Y" -- "$1") || exit 3; o=$2; [ "${s%% *}" -lt "$o" ] && o=0; m=$(printf "\\001AFEND"); printf "%s %s\\n" "$s" "$o"; { { { [ "$o" -eq 0 ] || /bin/dd bs="$o" skip=1 count=0 2>/dev/null; } && /usr/bin/head -c "$5"; } < "$1" && printf "%s\\n" "$m"; } | LC_ALL=C /usr/bin/grep -a -b -E -e "$3|$m\$" | LC_ALL=C /usr/bin/grep -a -E -e "$4|$m\$"';
+  const script = 's=$(/usr/bin/stat -c "%s %Y" -- "$1" 2>/dev/null) || s=$(/usr/bin/stat -f "%z %m" -- "$1") || exit 3; o=$2; [ "${s%% *}" -lt "$o" ] && o=0; m=$(printf "\\001AFEND"); printf "%s %s\\n" "$s" "$o"; { { { [ "$o" -eq 0 ] || /bin/dd bs="$o" skip=1 count=0 2>/dev/null; } && /usr/bin/head -c "$5"; } < "$1" && printf "%s\\n" "$m"; } | LC_ALL=C /usr/bin/grep -a -b -E -e "$3|$m\$" | LC_ALL=C /usr/bin/grep -a -E -e "$4|$m\$"';
   const r = await exec("/bin/sh", ["-c", script, "sh", path, String(Math.max(0, from)), keys, types, String(most ?? Number.MAX_SAFE_INTEGER)], { timeout: BACKGROUND_MS }).catch(() => null);
   const lines = r?.code === 0 ? r.stdout.replace(/\n$/, "").split("\n") : [];
   const [, size, changed, start] = /^(\d+) (\d+) (\d+)$/.exec(lines.shift() ?? "") ?? [];
@@ -122,6 +127,37 @@ export async function scanBackgroundGrowth({ path, from = 0, most = null }, { ty
   if (!size || !end || !last.endsWith("\u0001AFEND")) return null;
   const text = lines.map((l) => l.replace(/^\d+:/, "")).join("\n");
   return { text, to: Number(start) + Number(end[1]), size: Number(size), grewAt: Number(changed) * 1000, again: Number(start) < from };
+}
+
+/** What a reader has of the background work in the transcript at `path` before its first read (see readWork). */
+export const workAt = (path) => ({ path, from: 0, state: newWork() });
+
+/**
+ * The ends of background work that the runtime does not write to its transcript (`workNotes` of its adapter), as
+ * entries for applyBackgroundEntries; [] when it has none.
+ */
+async function workEnds(path, { folder, keys, entries }) {
+  const script = 'for f in "$1"/*.json; do [ -f "$f" ] && LC_ALL=C /usr/bin/grep -a -h -E -e "$2" -- "$f"; done; exit 0';
+  const r = await exec("/bin/sh", ["-c", script, "sh", folder(path), keys], { timeout: BACKGROUND_MS }).catch(() => null);
+  return r?.code === 0 ? entries(r.stdout) : [];
+}
+
+/**
+ * Reads on in the transcript of `known` (see workAt) for the work its agent runs in the background, at most `most` bytes
+ * of it, into `known.state`: for a run's node and for a canvas's pilot. While some of it is open, it also reads the ends
+ * that the transcript does not have. Gives what scanBackgroundGrowth gives, or null when the read was not complete.
+ */
+export async function readWork(known, adapter, most = null) {
+  const got = await scanBackgroundGrowth({ ...known, most }, adapter.backgroundLines).catch(() => null);
+  if (!got) return null;
+  if (got.again) known.state = newWork();
+  known.stuck = most !== null && got.to === known.from;
+  known.from = got.to;
+  adapter.applyBackgroundEntries(known.state, adapter.parseEntries(got.text));
+  if (most === null && adapter.workNotes && [...known.state.tasks.values()].some((t) => t.ended === null)) {
+    adapter.applyBackgroundEntries(known.state, await workEnds(known.path, adapter.workNotes));
+  }
+  return got;
 }
 
 export class PilotSession {
@@ -146,6 +182,8 @@ export class PilotSession {
     this.sentAt = 0;
     /** The end of the transcript that a view read last, `{path, text, size}`, for the other views of the canvas. */
     this.tail = null;
+    /** What was read of the pilot's background work (see workAt), or null. */
+    this.known = null;
     /** Which answers the person has seen, for every view of the canvas (see seen.js). */
     this.seenAnswer = undefined;
     this.answerAt = null;
@@ -436,7 +474,7 @@ export class PilotSession {
     const path = await on(this.transcript({ on }));
     if (this.tail?.path !== path) this.tail = null;
     if (!path) return null;
-    const st = await on(exec("/usr/bin/stat", [...(isLinux() ? ["-c", "%s"] : ["-f", "%z"]), path], { timeout: 5000 }));
+    const st = await on(exec("/usr/bin/stat", [...(isLinux() ? ["-c", "%s"] : ["-f", "%z"]), "--", path], { timeout: 5000 }));
     const size = Number(st.stdout.trim()) || 0;
     if (st.code !== 0 || size === this.tailSize) return null;
     const r = await on(exec("/usr/bin/tail", ["-c", String(bytes), path], { timeout: 5000 }));
@@ -444,6 +482,31 @@ export class PilotSession {
     this.tailSize = size;
     this.tail = { path, text: r.stdout, size };
     return this.tail;
+  }
+
+  /**
+   * The work that the pilot left running in the background, `{count, label}`, from its transcript: what started since
+   * its terminal did. Null when its runtime records no such work, or when not all of the file was read.
+   */
+  async work(on = plain) {
+    const marker = await on(this.marker()), adapter = adapterOf(marker?.runtime || DEFAULT_RUNTIME);
+    const path = adapter.backgroundLines ? await on(this.transcript({ on })) : null;
+    if (!path) return null;
+    if (this.known?.path !== path) this.known = workAt(path);
+    const known = this.known, got = await on(readWork(known, adapter));
+    return got && adapter.backgroundWork(known.state, { now: Date.now(), since: Date.parse(marker?.started) || 0, grewAt: got.grewAt });
+  }
+
+  /**
+   * What the pilot's turn is now for Herdr's `status`, `{state, stop}` (see turnOf), with no canvas view: from its
+   * transcript, and from its background work when the turn is over.
+   */
+  async turnNow(status, on = plain) {
+    const adapter = adapterOf(await on(pilotRuntime(this)));
+    if (adapter.hasTranscript) await on(this.transcriptTail(undefined, on).catch(() => null));
+    const stop = this.tail ? adapter.interrupt(adapter.parseEntries(this.tail.text), status) : null, state = status?.state ?? null;
+    const work = stop || atRest(state) ? await on(this.work(on).catch(() => null)) : null;
+    return { state: turnOf({ state, stop, work, sentAt: this.sentAt }), stop };
   }
 
   /** Herdr's full status for the pilot's terminal, with the kind and the text of a wait, from hc get; null on failure. */

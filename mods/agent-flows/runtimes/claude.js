@@ -5,23 +5,24 @@
 import { CHAT_NOTE, QUIET_MINUTES, bottomLines, clipText, defineAdapter, flagValue, perm, tailBlocks } from "./base.js";
 import { endWork, runningWork, startWork } from "./background.js";
 import { projectDir } from "../chat.js";
-import { SEVERAL_NOTE, answerKey, answering, entries, fromStatus, nodeAsk, sameDialogRead, sessionState as claudeSessionState, toolWords, typed, withScreen } from "../sessionstate.js";
+import { SEVERAL_NOTE, answerKey, answering, claudeInterrupt, entries, fromStatus, interruptMark, nodeAsk, sameDialogRead, sessionState as claudeSessionState, toolWords, typed, withScreen } from "../sessionstate.js";
 import { agentState as claudeAgentState, isStop, transcriptSignals as claudeTranscriptSignals } from "../agentstate.js";
 
 const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 
-/** Keeps only the fields Claude transcript signal/state checks read, dropping bulky tool results. */
+/** Keeps only the fields Claude transcript signal/state checks read, dropping bulky tool results. The entry of an Esc stays whole. */
 export function slimClaudeEntry(e) {
   if (!e || typeof e !== "object") return e;
   if (e.type === "api-request") return { type: e.type, querySource: e.querySource };
   if (e.type === "system") return { type: e.type, subtype: e.subtype, content: e.content };
   if (e.type !== "user" && e.type !== "assistant") return { type: e.type };
-  const c = e.message?.content;
+  const c = e.message?.content, side = e.isSidechain ? { isSidechain: true } : {};
+  if (interruptMark(e)) return { type: e.type, uuid: e.uuid, timestamp: e.timestamp, interruptedMessageId: e.interruptedMessageId, ...side, message: { content: [{ type: "text", text: c[0].text }] } };
   const content = typeof c === "string" ? (e.isApiErrorMessage ? c : c.slice(0, 1))
     : Array.isArray(c) ? c.map((b) => (b.type === "tool_use" ? { type: "tool_use", id: b.id, name: b.name, input: b.input }
       : b.type === "tool_result" ? { type: "tool_result", tool_use_id: b.tool_use_id }
       : b.type === "text" ? { type: "text", text: e.isApiErrorMessage ? b.text : b.text ? "x" : "" } : { type: b.type })) : null;
-  return { type: e.type, isMeta: e.isMeta, isApiErrorMessage: e.isApiErrorMessage, error: e.error, apiErrorStatus: e.apiErrorStatus, message: { content } };
+  return { type: e.type, ...side, isMeta: e.isMeta, isApiErrorMessage: e.isApiErrorMessage, error: e.error, apiErrorStatus: e.apiErrorStatus, message: { content } };
 }
 
 /**
@@ -152,6 +153,7 @@ export const claudeAdapter = defineAdapter({
   slimEntry: slimClaudeEntry,
   transcriptSignals: claudeTranscriptSignals,
   sessionState: claudeSessionState,
+  interrupt: claudeInterrupt,
   agentState: claudeAgentState,
   nodeAsk,
   answerKeys: (ask, i) => {

@@ -1,0 +1,14 @@
+  On a cold Tuesday in October, the staging cluster for acme-api went quiet for forty-two minutes. No one noticed at first because the statu
+  connections. The health endpoint returned HTTP 200 with a JSON body that said ok. Only the quota test runner knew something was wrong, and
+  set to an hour.
+  Mara sat at her desk in the back row of the engineering floor and stared at the terminal window. Her coffee had gone cold beside her keybo
+  lunch, merge one small cleanup commit, and leave early for a dentist appointment. Instead, she was looking at a test log that ended in the
+  The line read:
+  TestQuotaBurstRefill waiting for slot
+  That was it. No error code. No stack trace. No timeout message.
+  She pressed Enter twice, which did nothing, and then opened the test file in her editor. The acme quota tests lived in a single folder tha
+  ⎿  Interrupted · What should Antigravity CLI do instead?
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+? for shortcuts                                                                                                                             

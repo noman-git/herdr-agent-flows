@@ -11,15 +11,14 @@ import { parse, workflowOf } from "./flow.js";
 import { clickAction } from "./notices.js";
 import { branchOf, findSpace, isDefaultBranch, legacyBranchOf, slugOf, uuid } from "./library.js";
 import { cancelChat, chatClosed, chatKey, chatName, chatsOf, inChat, projectDir, releaseChat } from "./chat.js";
-import { ACTIVE, EXPIRE_AFTER_MS, RELEASE_AFTER_MS, RUN_DIR, WAKE_MS, addressOf, apply, commandOf, endable, heldStamp, idleSince, isWorking, lateFits, lateReportFits, needsExpiry, needsRelease, newRun, pathsOf, readHeld, replyClosed, runPlan, sessionRounds, switchRestarts, takesStart, upgradeRun, waitingGate, waitsForYou } from "./run.js";
+import { ACTIVE, EXPIRE_AFTER_MS, RELEASE_AFTER_MS, RUN_DIR, WAKE_MS, addressOf, apply, commandOf, endable, heldStamp, idleSince, isWorking, lateFits, lateReportFits, needsExpiry, needsRelease, interrupted, newRun, pathsOf, readHeld, replyAt, replyClosed, runPlan, sessionRounds, switchRestarts, takesStart, upgradeRun, waitingGate, waitsForYou } from "./run.js";
 import { DEFAULT_RUNTIME, adapterOf, agentArgv, isShell, programRow, runtimeOf, runtimeProblems } from "./runtimes.js";
 import { cleanScrollback, cleanTranscript, handoffDoc } from "./handoff.js";
 import { titleOf } from "./templates.js";
 import { TRY_AGAIN, isStop } from "./agentstate.js";
 import { asksSomething } from "./sessionstate.js";
 import { statusFrom } from "./runtimes/base.js";
-import { findTranscript, findTranscriptInfo, scanBackgroundGrowth, transcriptsGrowth } from "./session.js";
-import { newWork } from "./runtimes/background.js";
+import { GROWTH_BYTES, findTranscript, findTranscriptInfo, readWork, transcriptsGrowth, workAt } from "./session.js";
 import { Steps } from "./steps.js";
 import { CANCELED, START_TRIES, STOPPED, cancelArgv, claimPath, guardOf, guarded, isClaimPath, isTaken, isTryTab, parseClaim, tryTab } from "./starts.js";
 import { findOrphans, isParked, readPs, runTerminals, terminalPid, treeOf as procTree } from "./procs.js";
@@ -322,6 +321,16 @@ export const currentRunner = () => current;
 export function setRunner(runner) {
   current = runner;
 }
+
+/** The key of the Esc `stop` that an adapter read in node `node`'s transcript: its session and the event, the same at each read. */
+const stopKey = (node, stop) => `${node.session ?? ""}:${stop.id}`;
+
+/**
+ * Whether the runner reads the transcript of node `node`'s agent at each pass: while it works, stopped on an API error,
+ * or waits after an Esc, as only the transcript says that it works again. Also for WAKE_MS after another reply card
+ * opened: the Esc that ended that turn can reach the transcript after Herdr's idle.
+ */
+const watched = (node) => node.state === "working" || (node.state === "needs" && (isStop(node.agent) || interrupted(node) || (Boolean(node.reply) && Date.now() - replyAt(node.reply) < WAKE_MS)));
 
 export class Runner {
   constructor({ dataDir, modDir }) {
@@ -1762,7 +1771,7 @@ export class Runner {
   async agentOf(run, id, terminal, word, { force = false, status = null } = {}) {
     const key = `${run.id}:${id}`, node = run.nodes[id];
     const def = run.flow.nodes.find((d) => d.id === id);
-    if (def?.kind !== "agent" || run.status === "stopped" || (node.state !== "working" && !isStop(node.agent))) {
+    if (def?.kind !== "agent" || run.status === "stopped" || !watched(node)) {
       this.watch.delete(key);
       return null;
     }
@@ -1788,7 +1797,11 @@ export class Runner {
         delete w.got;
         if (got && got.size !== w.size) {
           if (w.size !== null && got.size < w.size) w.rest = "";
-          const text = w.size === null && got.size > 65536 ? got.text.slice(got.text.indexOf("\n") + 1) : `${w.size === null ? "" : w.rest}${got.text}`;
+          // Of a part longer than GROWTH_BYTES only the end was read. The entries from before the gap go: a message in
+          // the gap can have ended an Esc or an error that is the last thing they show.
+          const cutHead = got.size - (w.size ?? 0) > GROWTH_BYTES;
+          if (cutHead) w.list = [];
+          const text = cutHead ? got.text.slice(got.text.indexOf("\n") + 1) : `${w.size === null ? "" : w.rest}${got.text}`;
           const cut = text.lastIndexOf("\n");
           w.rest = text.slice(cut + 1);
           w.list = [...w.list, ...adapter.parseEntries(text.slice(0, cut + 1)).map((e) => adapter.slimEntry(e))].slice(-KEEP_ENTRIES);
@@ -1799,7 +1812,7 @@ export class Runner {
       // A long transcript is read for background work in parts while its agent works, so that the read at the end of the
       // turn is short.
       const known = w.path && w.size && adapter.backgroundLines ? this.tasksOf(run, id, w.path) : null;
-      if (known && !known.stuck && w.size - known.from > BACKGROUND_PART) await this.readBackground(known, adapter, BACKGROUND_PART);
+      if (known && !known.stuck && w.size - known.from > BACKGROUND_PART) await readWork(known, adapter, BACKGROUND_PART);
     }
     if (!hasTranscript || !w.path) {
       const t = (terminals() ?? []).find((x) => x.address === terminal);
@@ -1809,8 +1822,10 @@ export class Runner {
         w.mark = mark;
       }
     }
-    const signals = adapter.transcriptSignals(w.list);
     const state = status?.state ?? word;
+    if (adapter.interrupt(w.list, state)) return node.agent ? { agent: null } : null;
+    if (node.state === "needs" && !isStop(node.agent)) return null;
+    const signals = adapter.transcriptSignals(w.list);
     const errorish = state === "error" || signals.tries >= 2 || isStop(node.agent);
     const quietish = state === "working" && now - w.grewAt >= STUCK_MS;
     if (!errorish && !quietish) {
@@ -1837,16 +1852,16 @@ export class Runner {
   }
 
   /**
-   * Drops each watched node that no longer needs watching: its run is gone, stopped or done, or the node neither works
-   * nor stopped on an API error. Else a stopped run's agent, which keeps working, would have its transcript read each
-   * tick, from an offset that no longer moves.
+   * Drops each watched node that no longer needs watching: its run is gone, stopped or done, or the node neither works,
+   * nor stopped on an API error, nor waits after an Esc (see watched). Else a stopped run's agent, which keeps working,
+   * would have its transcript read each tick, from an offset that no longer moves.
    */
   pruneWatch() {
     for (const key of [...this.watch.keys()]) {
       const at = key.indexOf(":");
       const run = this.runs.get(key.slice(0, at));
       const node = run?.nodes[key.slice(at + 1)];
-      const keep = Boolean(node) && ACTIVE.includes(run.status) && (node.state === "working" || (node.state === "needs" && isStop(node.agent)));
+      const keep = Boolean(node) && ACTIVE.includes(run.status) && watched(node);
       if (!keep) this.watch.delete(key);
     }
   }
@@ -1863,6 +1878,43 @@ export class Runner {
   }
 
   /**
+   * The Esc that stopped node `id`'s turn, as `{id, at}` with the session in its id, from the `stop` that its adapter
+   * read, or null. An Esc from before this round or this terminal does not count, nor one that the node handled
+   * (`interrupted`), nor for WAKE_MS one from before a message that you sent since: the transcript may not have it yet.
+   */
+  freshStop(run, id, stop) {
+    const node = run.nodes[id];
+    if (!stop || !(stop.at > Math.max(node.roundAt ?? 0, node.bound ?? 0))) return null;
+    if (stop.at < (node.toldAt ?? 0) && Date.now() - node.toldAt < WAKE_MS) return null;
+    const key = stopKey(node, stop);
+    return key === node.interrupted ? null : { id: key, at: stop.at };
+  }
+
+  /**
+   * Whether the agent of node `id` works again after the Esc it handled or waits to handle: its transcript has a new
+   * message, an answer or a tool call after that Esc. Only the transcript says so, as Herdr's status can be an old one.
+   */
+  resumed(run, id) {
+    const node = run.nodes[id], was = node.bg?.stop ?? (node.reply?.interrupted ? node.interrupted : null), list = this.entriesOf(run.id, id);
+    if (!was || node.start || !list.length) return false;
+    const stop = this.adapterFor(run, id).interrupt(list, "idle");
+    return !stop || stopKey(node, stop) !== was;
+  }
+
+  /**
+   * Handles an Esc in a working node that its transcript shows while Herdr's status does not change, as for Claude Code
+   * with a subagent that runs on: reads the report as at the end of a turn. A node that already waits for the work it
+   * left running does that when the work ends (pollBackground).
+   */
+  async pollStop(run, id, word, tick = null) {
+    const node = run.nodes[id];
+    if ((node.state !== "working" && !(node.state === "needs" && node.reply && !node.reply.interrupted)) || node.bg || node.start || word === "blocked") return;
+    if (!this.freshStop(run, id, this.adapterFor(run, id).interrupt(this.entriesOf(run.id, id), word))) return;
+    const event = await this.effect(run, { kind: "read-report", node: id, path: `${run.worktree}/${pathsOf(run, id, node.round).report}` });
+    if (event?.stop || event?.report || event?.problem) await this.dispatch(this.runs.get(run.id) ?? run, event, tick);
+  }
+
+  /**
    * The work that node `id`'s agent left running in the background, `{count, label}`, from its transcript: what started
    * in this round, in the terminal the node has now. Reads what the file got since the last read, with no cut, so no
    * start or end is lost. Null when the runtime records no such work, or when not all of the file was read: the caller
@@ -1872,7 +1924,7 @@ export class Runner {
     const node = run.nodes[id], adapter = this.adapterFor(run, id);
     if (!adapter.backgroundLines) return null;
     const path = (await this.findNodeTranscript(run, id, adapter))?.path;
-    const known = path && this.tasksOf(run, id, path), got = known && (await this.readBackground(known, adapter));
+    const known = path && this.tasksOf(run, id, path), got = known && (await readWork(known, adapter));
     if (!got) return null;
     return adapter.backgroundWork(known.state, { now: Date.now(), since: Math.max(node.roundAt ?? 0, node.bound ?? 0), grewAt: got.grewAt });
   }
@@ -1880,19 +1932,8 @@ export class Runner {
   /** What the runner read of the background work in the transcript at `path` of node `id`'s agent, from its start. */
   tasksOf(run, id, path) {
     const key = `${run.id}:${id}`;
-    if (this.tasks.get(key)?.path !== path) this.tasks.set(key, { path, from: 0, state: newWork() });
+    if (this.tasks.get(key)?.path !== path) this.tasks.set(key, workAt(path));
     return this.tasks.get(key);
-  }
-
-  /** Reads on in a transcript for backgroundOf, at most `most` bytes of it; null when that read was not complete. */
-  async readBackground(known, adapter, most = null) {
-    const got = await scanBackgroundGrowth({ ...known, most }, adapter.backgroundLines).catch(() => null);
-    if (!got) return null;
-    if (got.again) known.state = newWork();
-    known.stuck = most !== null && got.to === known.from;
-    known.from = got.to;
-    adapter.applyBackgroundEntries(known.state, adapter.parseEntries(got.text));
-    return got;
   }
 
   /**
@@ -2328,6 +2369,7 @@ export class Runner {
       let current = this.runs.get(run.id);
       if (terminal !== current.nodes[id].terminal) current = await this.dispatch(current, { type: "started", node: id, terminal }, tick);
       const stuck = await this.agentOf(current, id, terminal, status).catch(() => null);
+      if (this.resumed(current, id)) current = await this.dispatch(current, { type: "status", node: id, status: "working", resumed: true, ...(status === "working" ? {} : { input: true }) }, tick);
       const changed = stuck && sameAgent(stuck.agent, current.nodes[id].agent) === false;
       const found = await this.askOf(current, id, terminal, status);
       const held = Boolean(found?.held), ask = held ? null : found;
@@ -2339,6 +2381,8 @@ export class Runner {
       if (word && !held && (word !== current.nodes[id].seen || changed || asked || turned || late)) current = await this.dispatch(current, { type: "status", node: id, status: word, ...(stuck ? { agent: stuck.agent } : {}), ...(ask ? { ask } : {}), ...(turn !== null ? { turn } : {}) }, tick);
       if (own && status && status !== "idle") command("terminal.park", { terminal });
       await this.pollReport(current, id, held ? null : word, tick);
+      current = this.runs.get(run.id) ?? current;
+      if (!held) await this.pollStop(current, id, word, tick);
       current = this.runs.get(run.id) ?? current;
       if (current.nodes[id].bg && current.nodes[id].state === "working") await this.pollBackground(current, id, tick);
     }
@@ -2856,10 +2900,10 @@ export class Runner {
       case "read-report": {
         const text = await readText(fx.path);
         if (text === null && !fx.ended) {
-          const reply = await this.lastAnswer(run, fx.node);
-          // A question always shows its card, also while background work runs.
-          const background = reply.asks ? null : await this.backgroundOf(this.runs.get(run.id) ?? run, fx.node).catch(() => null);
-          return { type: "report", node: fx.node, report: null, reply, ...(background?.count ? { background } : {}) };
+          const { stop: esc, ...reply } = await this.lastAnswer(run, fx.node), stop = this.freshStop(this.runs.get(run.id) ?? run, fx.node, esc);
+          // A question always shows its card, also while background work runs, but not when Esc stopped the turn after it.
+          const background = reply.asks && !stop ? null : await this.backgroundOf(this.runs.get(run.id) ?? run, fx.node).catch(() => null);
+          return { type: "report", node: fx.node, report: null, reply, ...(background?.count ? { background } : {}), ...(stop ? { stop: stop.id } : {}) };
         }
         if (text === null) return { type: "report", node: fx.node, report: null, ended: true, killed: Boolean(fx.killed) };
         try {
@@ -2892,7 +2936,8 @@ export class Runner {
 
   /**
    * The last answer of node `id`'s agent, from the end of its transcript, and whether it asks something: what the card
-   * under a node that waits for your reply shows. A turn can end before its last line reaches the file, so it reads
+   * under a node that waits for your reply shows. `stop` is the Esc that stopped its turn, when one did, with the text
+   * before it. A turn can end before its last line reaches the file, so it reads
    * once more after a short wait when it finds none. Runtimes other than Claude Code give no text.
    */
   async lastAnswer(run, id) {
@@ -2907,6 +2952,7 @@ export class Runner {
       const [got] = await transcriptsGrowth([{ path, from: 0 }], 262144).catch(() => [null]);
       const text = got?.text ?? "";
       const st = adapter.sessionState(adapter.parseEntries(got?.size > 262144 ? text.slice(text.indexOf("\n") + 1) : text));
+      if (st.state === "stopped") return { text: st.text, asks: asksSomething(st.text), stop: { id: st.id, at: st.at } };
       if (st.state === "answered" && st.text) return { text: st.text, asks: asksSomething(st.text) };
     }
     return { text: "", asks: false };

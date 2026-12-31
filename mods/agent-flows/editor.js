@@ -190,6 +190,8 @@ export function steadyHeight(seen, ask, adapter = adapterOf()) {
 const openAsk = (run, id) => (ACTIVE.includes(run.status) && run.nodes[id]?.asks && run.nodes[id]?.ask) || null;
 /** The reply of a run's node that waits for your reply (see "report" in run.js), while the run is active; else null. */
 const openReply = (run, id) => (ACTIVE.includes(run.status) && run.nodes[id]?.state === "needs" && !run.nodes[id].reply?.closed && run.nodes[id].reply) || null;
+/** What a node with an open reply card does, for the card's title and the run's: "waits for your reply", or that Esc stopped it. */
+const replyWords = (run, id) => (run.nodes[id].reply?.interrupted ? "was interrupted" : "waits for your reply");
 /**
  * The agent's last message as the reply card shows it: one paragraph, at most ASK.text characters. A longer message
  * keeps its end, from a word start, after "…": an agent asks its question last.
@@ -386,7 +388,7 @@ export class Editor {
    * What the canvas needs of `run`: its nodes and Requests, the nodes that need you, and the cards under them. `asks`
    * has each open question with the height its card keeps (see steadyHeight), and `stops` the nodes that stopped on an
    * API error. `replies` has each message that waits for your reply, in full and cut for its card, with `report` when
-   * the card shows "Ask for the report": the message has text and asks nothing.
+   * the card shows "Ask for the report": Esc stopped the agent, or the message has text and asks nothing.
    */
   readRun(run) {
     const { id, number, status, flow, nodes } = run, active = ACTIVE.includes(status);
@@ -405,7 +407,7 @@ export class Editor {
       } else if (openReply(run, def.id)) {
         const raw = String(n.reply.text ?? ""), was = this.index.items.get(id)?.replies.get(def.id);
         const full = was?.raw === raw ? was.full : raw.trim(), text = was?.raw === raw ? was.text : replyText({ text: full });
-        item.replies.set(def.id, { def, raw, full, text, h: replyTall(text), report: Boolean(full) && !n.reply.asks });
+        item.replies.set(def.id, { def, raw, full, text, h: replyTall(text), report: Boolean(n.reply.interrupted) || (Boolean(full) && !n.reply.asks) });
       }
       if (n.state === "needs" && isStop(n.agent)) item.stops.add(def.id);
     }
@@ -1333,7 +1335,7 @@ export class Editor {
     const below = open.length ? Math.max(...open.map((o) => o.bottom)) + open.reduce((a, o) => a + o.extra, 0) + LANE.pad : 0;
     const maxX = Math.max(...boxes.map((b) => b.x + b.w)), maxY = Math.max(Math.max(...boxes.map((b) => b.y + b.h)) + 110, below);
     const pad = 60, top = this.pilot.barBottom(), bottom = this.pilot.boxHeight() + 30;
-    const width = this.size.width - (this.pilot.phase === "review" ? 400 : 0);
+    const width = this.size.width - (this.pilot.hasList ? 400 : 0);
     this.zoom = Math.min(1.2, Math.max(ZOOM.min, Math.min(width / (maxX - minX + 2 * pad), (this.size.height - top - bottom) / (maxY - minY))));
     this.pan = { x: (width / this.zoom - (maxX - minX)) / 2 - minX, y: top / this.zoom - minY };
   }
@@ -1346,7 +1348,7 @@ export class Editor {
   commandEnter(cx) {
     if (!this.locked || this.conflict.open) return false;
     const p = this.pilot;
-    if (p.phase === "review" && p.kept.size) p.doKeep(cx);
+    if (p.phase === "review" && p.hasKeep) p.doKeep(cx);
     else if (p.phase === "route") cx.spawn(async (cx) => { await p.sendAll(cx).catch((e) => { p.error = e.message; }); cx.notify(); });
     else if (p.phase === "batch" && p.batch.some((i) => i.keep)) cx.spawn(async (cx) => { await p.makeCanvases(cx).catch((e) => { p.error = e.message; }); cx.notify(); });
     else return false;
@@ -2037,7 +2039,7 @@ export class Editor {
 
   /**
    * The card under a node whose agent ended its turn with no report and waits for your reply, in the question card's
-   * look: "<node> waits for your reply", the agent's last message cut to a few lines (the full text in its tooltip), a
+   * look: "<node> waits for your reply", or "<node> was interrupted" after Esc, the agent's last message cut to a few lines (the full text in its tooltip), a
    * reply field with Send, Chat, and "Ask for the report" when the message asks nothing. Send and Ask for the report
    * tell the node through the runner, which types the text into the agent's terminal. The ✕ in its header closes it for
    * this message: the run stays active and still takes the report. Other runtimes give no message.
@@ -2060,7 +2062,7 @@ export class Editor {
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .child(h_flex().gap(8 * z).items_center()
         .child(div().flex_none().w(8 * z).h(8 * z).rounded(4 * z).bg(t.blocked))
-        .child(div().min_w(0).text_size(12.5 * z).font_weight(600).whitespace_nowrap().overflow_hidden().text_ellipsis().child(`${titleOf(def)} waits for your reply`))
+        .child(div().min_w(0).text_size(12.5 * z).font_weight(600).whitespace_nowrap().overflow_hidden().text_ellipsis().child(`${titleOf(def)} ${replyWords(run, def.id)}`))
         .child(div().flex_1())
         .child(h_flex().id(`reply-close-${run.id}-${def.id}`).w(REPLY_CLOSE * z).h(REPLY_CLOSE * z).flex_none().rounded(REPLY_CLOSE * z / 2).items_center().justify_center()
           .bg(t.hover).text_color(t.foreground).cursor_pointer().hover((el) => el.bg(t.selected ?? t.border)).tooltip("Close. The run stays active and still takes the report.").child(icon("close", 12 * z))
@@ -2160,8 +2162,8 @@ export class Editor {
     const by = (pred) => run.flow.nodes.filter((d) => pred(run.nodes[d.id] ?? {}, d)).map((d) => titleOf(d));
     const waits = by((n, d) => n.state === "needs" || n.asks || (d.kind === "gate" && n.state === "waiting"));
     const stopped = stoppedNodes(run).map((d) => titleOf(d));
-    const replies = run.flow.nodes.filter((d) => openReply(run, d.id) && !run.nodes[d.id].asks).map((d) => titleOf(d));
-    if (waits.length) return stopped[0] === waits[0] ? `${waits[0]} needs you` : replies[0] === waits[0] ? `${waits[0]} waits for your reply` : `${waits[0]} waits for you`;
+    const replies = run.flow.nodes.filter((d) => openReply(run, d.id) && !run.nodes[d.id].asks);
+    if (waits.length) return stopped[0] === waits[0] ? `${waits[0]} needs you` : replies[0] && titleOf(replies[0]) === waits[0] ? `${waits[0]} ${replyWords(run, replies[0].id)}` : `${waits[0]} waits for you`;
     const stuck = run.flow.nodes.find((d) => isWorking(run, run.nodes[d.id]) && run.nodes[d.id].agent);
     if (stuck) return agentLine(titleOf(stuck), run.nodes[stuck.id].agent);
     return workLine(run)?.text ?? run.status;

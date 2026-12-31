@@ -3359,6 +3359,235 @@ test("the card shows when the message asks, when the transcript cannot be read, 
   }
 });
 
+/** Claude Code's entry for an Esc at `now`. */
+const escLine = (now, uuid = "esc-1") => ({ type: "user", uuid, timestamp: new Date(now).toISOString(), message: { role: "user", content: [{ type: "text", text: "[Request interrupted by user]" }] } });
+
+test("Esc while background work runs keeps the node in the background; the stop shows once when that work ends, with no change in Herdr", async () => {
+  for (const [status, how] of [["idle", "ends"], ["working", "ends"], ["working", "canceled"]]) {
+    const { world, done, line, builder, pass } = await backgroundWorld();
+    try {
+      world.status = status;
+      line(escLine(world.now));
+      await pass(0);
+      assert.deepEqual(builder().bg, { count: 1, label: "command", stop: "s1:esc-1" }, status);
+      assert.equal(builder().state, "working");
+      await pass();
+      assert.equal(callsOf("notify").length, 0);
+      if (how === "ends") {
+        line(bgEnd("b1", world.now));
+        await pass(1000);
+        assert.ok(builder().bg, "the end may start a new turn");
+        await pass(5000);
+      } else {
+        line({ type: "user", timestamp: new Date(world.now).toISOString(), message: { role: "user", content: [{ type: "tool_result", tool_use_id: "k1", content: "stopped" }] }, toolUseResult: { task_id: "b1" } });
+        await pass(1000);
+      }
+      assert.equal(builder().state, "needs", `${status}, ${how}`);
+      assert.equal(builder().reply.interrupted, true);
+      assert.equal(builder().bg, undefined);
+      for (let i = 0; i < 3; i += 1) await pass();
+      assert.equal(callsOf("notify").length, 1, "one alert");
+    } finally { done(); }
+  }
+});
+
+test("background work whose end starts a new turn after Esc shows no stop, also while Herdr says working all the time", async () => {
+  const { world, done, line, builder, pass } = await backgroundWorld();
+  try {
+    world.status = "working";
+    line(escLine(world.now));
+    await pass(0);
+    assert.ok(builder().bg.stop);
+    line(bgEnd("b1", world.now));
+    line(userLine("<task-notification>b1 completed</task-notification>"));
+    await pass(1000);
+    assert.equal(builder().bg, undefined);
+    assert.equal(builder().state, "working");
+    line(said("The load test passed."));
+    await pass(6000);
+    assert.equal(builder().state, "working", "Herdr still says working");
+    world.status = "done";
+    world.turn += 1;
+    await pass();
+    assert.equal(builder().state, "needs");
+    assert.equal(builder().reply.interrupted, undefined, "this turn ended by itself");
+    assert.equal(callsOf("notify").length, 1);
+  } finally { done(); }
+});
+
+/** A Builder at work whose transcript ends with an Esc, with `status` from Herdr after it. */
+async function escWorld(status = "idle", { text = "" } = {}) {
+  const w = await stuckWorld();
+  w.r.loaded = true;
+  w.line(userLine("Read and follow the brief."));
+  if (text) w.line(said(text));
+  await w.r.tick();
+  w.node = () => w.r.runs.get("7").nodes.builder;
+  w.pass = async (ms = 3000) => { w.world.now += ms; await w.r.tick(); };
+  w.esc = (uuid) => { w.world.now += 1000; w.line(escLine(w.world.now, uuid)); };
+  w.titles = () => callsOf("notify").map(([n]) => `${n.level}: ${n.title}`);
+  w.act = (event) => w.r.dispatch(w.r.runs.get("7"), event);
+  w.esc();
+  w.world.status = status;
+  if (status !== "working") w.world.turn += 1;
+  return w;
+}
+const ESC_NOTE = "warning: Quick fix #7: Builder was interrupted";
+
+test("Esc in a node gives one card and one alert, over many passes, a late idle and a mod reload, whatever Herdr says", async () => {
+  for (const status of ["idle", "working"]) {
+    const w = await escWorld(status);
+    try {
+      await w.pass();
+      assert.equal(w.node().state, "needs", status);
+      assert.equal(w.node().problem, "Builder was interrupted");
+      assert.equal(w.node().reply.interrupted, true);
+      assert.equal(w.node().interrupted, "s1:esc-1");
+      const card = JSON.stringify(w.node().reply);
+      for (let i = 0; i < 3; i += 1) await w.pass();
+      w.world.status = "idle";
+      w.world.turn += 1;
+      await w.pass();
+      w.world.status = "working";
+      await w.pass();
+      w.world.status = "done";
+      w.world.turn += 1;
+      await w.pass();
+      assert.equal(JSON.stringify(w.node().reply), card, "an old working and a late idle change nothing");
+      w.r.watch.clear();
+      w.r.tasks.clear();
+      w.r.runs.set("7", JSON.parse(JSON.stringify(w.r.runs.get("7"))));
+      for (let i = 0; i < 3; i += 1) await w.pass();
+      assert.equal(JSON.stringify(w.node().reply), card, "a reload changes nothing");
+      assert.deepEqual(w.titles(), [ESC_NOTE]);
+      assert.equal(w.node().round, 1);
+    } finally { w.done(); }
+  }
+});
+
+test("typing in an interrupted node's chat takes its card away in the same round, while Herdr says working with the same turn", async () => {
+  const w = await escWorld("working");
+  try {
+    await w.pass();
+    assert.equal(w.node().state, "needs");
+    w.world.now += 60000;
+    await w.pass();
+    w.line(userLine("Go on."));
+    await w.pass();
+    assert.equal(w.node().state, "working");
+    assert.equal(w.node().reply, undefined);
+    assert.equal(w.node().round, 1);
+    await w.pass();
+    assert.equal(w.node().state, "working");
+    w.esc("esc-2");
+    await w.pass();
+    await w.pass();
+    assert.equal(w.node().interrupted, "s1:esc-2");
+    assert.deepEqual(w.titles(), [ESC_NOTE, ESC_NOTE], "a new Esc is a new alert");
+    w.line(userLine("Go on."));
+    w.esc("esc-3");
+    await w.pass();
+    assert.equal(w.node().interrupted, "s1:esc-3", "a message and an Esc between two passes");
+    assert.equal(w.titles().length, 3);
+  } finally { w.done(); }
+});
+
+test("a message resumes an interrupted node also when its transcript grows by more than one read between two passes", async () => {
+  const w = await escWorld("working");
+  try {
+    await w.pass();
+    assert.equal(w.node().state, "needs");
+    w.line(userLine("Go on."));
+    for (let i = 0; i < 4; i += 1) w.line({ type: "api-request-blob", message: { content: "x".repeat(30000) } });
+    await w.pass();
+    assert.equal(w.node().state, "working");
+    assert.equal(w.node().reply, undefined);
+    assert.equal(w.node().round, 1);
+  } finally { w.done(); }
+});
+
+test("a reply or Ask for the report resumes an interrupted node, before its transcript has the message, with an empty last message or a question", async () => {
+  for (const text of ["", "Should I use Redis?"]) for (const status of ["idle", "working"]) {
+    const w = await escWorld(status, { text });
+    try {
+      await w.pass();
+      assert.equal(w.node().reply.text, text);
+      await w.r.tell(w.r.runs.get("7"), "builder", "Write your report.");
+      assert.equal(w.node().state, "working", `${text} ${status}`);
+      for (let i = 0; i < 2; i += 1) await w.pass(2000);
+      assert.equal(w.node().state, "working", "the old Esc opens no card");
+      w.line(userLine("Write your report."));
+      w.world.status = "working";
+      await w.pass();
+      assert.equal(w.node().round, 1);
+      assert.deepEqual(w.titles(), [ESC_NOTE]);
+    } finally { w.done(); }
+  }
+});
+
+test("a closed card of an interrupted node stays closed for the same Esc, and a new round does not count the old one", async () => {
+  const w = await escWorld("working");
+  try {
+    await w.pass();
+    await w.act({ type: "dismiss-reply", node: "builder", reply: w.node().reply.id });
+    for (let i = 0; i < 3; i += 1) await w.pass();
+    w.world.status = "idle";
+    w.world.turn += 1;
+    for (let i = 0; i < 3; i += 1) await w.pass();
+    assert.equal(w.node().reply.closed, true);
+    assert.deepEqual(w.titles(), [ESC_NOTE]);
+    w.line(userLine("Go on."));
+    w.line(said("Done, with no report."));
+    await w.pass();
+    assert.equal(w.node().state, "working");
+    await w.pass(21000);
+    assert.equal(w.node().problem, "Builder waits for your reply", "a turn after the Esc gives its own card");
+  } finally { w.done(); }
+  const n = await escWorld("working");
+  try {
+    n.r.runs.get("7").nodes.builder.roundAt = n.world.now + 1;
+    for (let i = 0; i < 3; i += 1) await n.pass();
+    assert.equal(n.node().state, "working");
+    assert.deepEqual(n.titles(), []);
+  } finally { n.done(); }
+});
+
+test("an Esc that reaches the transcript after Herdr's idle changes the words of the card and gives no second alert", async () => {
+  const w = await stuckWorld();
+  try {
+    w.r.loaded = true;
+    w.line(userLine("Read and follow the brief."));
+    w.line(said("I read the brief."));
+    await w.r.tick();
+    const node = () => w.r.runs.get("7").nodes.builder;
+    w.world.now += 1000;
+    const at = w.world.now;
+    w.world.status = "idle";
+    w.world.turn += 1;
+    await w.r.tick();
+    assert.equal(node().problem, "Builder waits for your reply");
+    w.line(escLine(at));
+    w.world.now += 3000;
+    await w.r.tick();
+    assert.equal(node().problem, "Builder was interrupted");
+    assert.equal(node().reply.interrupted, true);
+    assert.equal(callsOf("notify").length, 1);
+  } finally { w.done(); }
+});
+
+test("an ordinary reply card leaves the transcript watch after a while; an interrupted one stays in it", async () => {
+  const w = await escWorld("idle");
+  try {
+    await w.pass();
+    w.world.now += 3_600_000;
+    await w.pass();
+    assert.ok(w.r.watch.has("7:builder"));
+    w.r.runs.get("7").nodes.builder.reply.interrupted = false;
+    await w.pass();
+    assert.equal(w.r.watch.has("7:builder"), false);
+  } finally { w.done(); }
+});
+
 test("a failed read while a node waits for background work ends the wait and shows the card", async () => {
   const { world, done, builder, pass } = await backgroundWorld();
   try {

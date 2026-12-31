@@ -117,10 +117,17 @@ export function statusFrom(got) {
  * - `planKeys(live)`: the keys of Start for a session state "plan", or null.
  * - `askNote(ask)`: what the card says next to Chat when no option has keys, or "".
  *
+ * - `interrupt(entries, status)`: the Esc that stopped the turn the transcript ends with, `{id, at}`, or null: `id` is
+ *   the same in each read, for full and for slim entries, and `at` is its time in ms. A message, an answer or a tool
+ *   call after it gives null. Null also for a runtime with no record of it.
+ *
  * The hooks for the work an agent left running in the background when its turn ended (see background.js):
  * - `backgroundLines`: `{types, keys}`, regular expressions (grep -E) for the transcript lines that say so: a line has
  *   one of `keys`, and its entry one of `types`. Null when the runtime records no such work.
  * - `applyBackgroundEntries(state, entries)`: reads entries into the state of newWork.
+ * - `workNotes`: `{folder(path), keys, entries(text)}` for ends that the transcript at `path` may not have: the folder
+ *   of JSON files with one line each, the regular expression (grep -E) for the lines to read, and those lines as entries
+ *   for applyBackgroundEntries. Null when the transcript has every end.
  * - `backgroundWork(state, {now, since, grewAt})`: what runs now, `{count, label}`, or null when it cannot tell.
  */
 export function defineAdapter(spec) {
@@ -156,6 +163,7 @@ export function defineAdapter(spec) {
       return { state: "idle" };
     },
     agentState: genericAgentState,
+    interrupt: () => null,
     mayAsk: (state) => state === "blocked",
     nodeAsk: (status) => (status?.state === "blocked" ? waitAsk(String(status.msg ?? "").trim()) : null),
     answerKeys: () => null,
@@ -165,6 +173,7 @@ export function defineAdapter(spec) {
     askNote: (ask) => ask?.note || CHAT_NOTE,
     backgroundLines: null,
     applyBackgroundEntries: (state) => state,
+    workNotes: null,
     backgroundWork: () => null,
     cleanTranscript: () => "",
     ...spec,

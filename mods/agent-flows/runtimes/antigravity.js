@@ -50,10 +50,10 @@ export function slimAntigravityEntry(e) {
   }
   if (e.type === "PLANNER_RESPONSE") {
     const tools = Array.isArray(e.tool_calls) ? e.tool_calls.map((c) => ({ name: c?.name ?? "", args: c?.args ?? {} })) : [];
-    return { type: e.type, source: e.source, status: e.status, created_at: e.created_at, content: typeof e.content === "string" ? e.content : "", error: e.error ?? "", tool_calls: tools };
+    return { type: e.type, step_index: e.step_index, source: e.source, status: e.status, created_at: e.created_at, content: typeof e.content === "string" ? e.content : "", error: e.error ?? "", tool_calls: tools };
   }
   if (e.type === "GENERIC") {
-    return { type: e.type, source: e.source, status: e.status, exit_code: e.exit_code, created_at: e.created_at };
+    return { type: e.type, step_index: e.step_index, source: e.source, status: e.status, exit_code: e.exit_code, created_at: e.created_at };
   }
   return { type: e.type, status: e.status, created_at: e.created_at };
 }
@@ -135,6 +135,25 @@ export function antigravityAsk(status, screen = "") {
   return openAsk({ kind: "approval", header: ends, text: target, options: withKeys(rows, "number") });
 }
 
+/**
+ * The Esc that stopped the turn the transcript ends with (see `interrupt` in base.js). A canceled planner's step is
+ * one. A canceled tool alone can also be a tool that ended while its turn goes on, so it counts only while Herdr does
+ * not say "working": after Esc, Herdr says idle at once. `at` is the end of the second in which the canceled step
+ * started, as the transcript has no time for the Esc itself.
+ */
+export function antigravityInterrupt(list, status = null) {
+  let stop = null, sure = false;
+  for (const e of list ?? []) {
+    const planner = e?.type === "PLANNER_RESPONSE", canceled = e?.status === "CANCELED";
+    if (canceled && (planner || (e.type === "GENERIC" && !stop))) {
+      stop = { id: `${e.step_index ?? ""}:${e.created_at ?? ""}`, at: Date.parse(e.created_at) + 999 };
+      sure = planner;
+    } else if (planner || e?.type === "USER_INPUT") stop = null;
+  }
+  const state = typeof status === "string" ? status : status?.state ?? null;
+  return stop && (sure || state !== "working") ? stop : null;
+}
+
 /** Signals extracted from Antigravity transcript entries since the last explicit user input. */
 export function antigravitySignals(list) {
   let error = null, last = "", pendingTools = 0;
@@ -148,10 +167,12 @@ export function antigravitySignals(list) {
       if (e.status === "ERROR" || e.error) {
         const text = String(e.error || e.content || "API error").trim();
         error = { text, error: String(e.error || "") };
+      } else if (e.status === "CANCELED") {
+        error = null;
       } else if (typeof e.content === "string" && e.content.trim()) {
         error = null;
       }
-      if (Array.isArray(e.tool_calls) && e.tool_calls.length) {
+      if (e.status !== "CANCELED" && Array.isArray(e.tool_calls) && e.tool_calls.length) {
         pendingTools = e.tool_calls.length;
         last = agyToolWords(e.tool_calls[e.tool_calls.length - 1]);
       } else {
@@ -167,7 +188,8 @@ export function antigravitySignals(list) {
 
 /**
  * Antigravity session state from its transcript entries and Herdr terminal status:
- * asks, waits (including folder trust prompt), error, stuck, working, answered, or idle.
+ * asks, waits (including folder trust prompt), error, stuck, stopped, working, answered, or idle. The text of a
+ * canceled step is no answer.
  */
 export function antigravitySessionState(list, status = null, screen = "") {
   let answer = null, at = null, pendingTools = 0, lastTool = "";
@@ -179,13 +201,13 @@ export function antigravitySessionState(list, status = null, screen = "") {
       lastTool = "";
     }
     if (e?.type === "PLANNER_RESPONSE") {
-      if (Array.isArray(e.tool_calls) && e.tool_calls.length) {
+      if (e.status !== "CANCELED" && Array.isArray(e.tool_calls) && e.tool_calls.length) {
         pendingTools = e.tool_calls.length;
         lastTool = agyToolWords(e.tool_calls[e.tool_calls.length - 1]);
       } else {
         pendingTools = 0;
       }
-      if (e.status !== "ERROR" && typeof e.content === "string" && e.content.trim()) {
+      if (e.status !== "ERROR" && e.status !== "CANCELED" && typeof e.content === "string" && e.content.trim()) {
         answer = e.content.trim();
         at = e.created_at ?? null;
       }
@@ -200,6 +222,8 @@ export function antigravitySessionState(list, status = null, screen = "") {
   if (ask) return ask;
   const api = antigravityAgentState({ status, screen, entries: list });
   if (api && api.kind !== "retrying") return { state: isStop(api) ? "error" : "stuck", agent: api };
+  const stop = antigravityInterrupt(list, status);
+  if (stop) return { state: "stopped", ...stop, text: answer ?? "" };
   if (busy || (!settled && pendingTools > 0)) return { state: "working", text: pendingTools > 0 ? lastTool : "" };
   if (answer) return { state: "answered", text: answer, at };
   return { state: "idle" };
@@ -304,6 +328,16 @@ export function applyAntigravityBackground(state, list) {
   return state;
 }
 
+/**
+ * The messages of background tasks that ended after Esc: Antigravity keeps them in a folder and starts no turn for them,
+ * so its transcript does not have them. Each line gives the entry that the transcript would have.
+ */
+const messageNotes = {
+  folder: (path) => String(path).replace(/logs\/transcript\.jsonl$/, "messages"),
+  keys: '"sender": ?"[^"]+/task-[0-9]',
+  entries: (text) => entries(text).map((m) => ({ type: "SYSTEM_MESSAGE", source: "SYSTEM", created_at: m.timestamp, content: `[Message] sender=${m.sender} content=${m.content}` })),
+};
+
 /** Extracts the Antigravity conversation UUID from a brain transcript path. */
 export function conversationIdFromPath(path) {
   const m = /\/brain\/([^/]+)\/\.system_generated\/logs\/transcript\.jsonl$/.exec(String(path ?? ""));
@@ -366,6 +400,7 @@ export const antigravityAdapter = defineAdapter({
   slimEntry: slimAntigravityEntry,
   transcriptSignals: antigravitySignals,
   sessionState: antigravitySessionState,
+  interrupt: antigravityInterrupt,
   agentState: antigravityAgentState,
   nodeAsk: antigravityAsk,
   answerKeys: dialogKeys,
@@ -377,5 +412,6 @@ export const antigravityAdapter = defineAdapter({
     keys: 'background task with task id|finished with result:|was canceled with result:|manage_task|IsDaemon|sender=[^ ]+/task-|background tasks have been stopped',
   },
   applyBackgroundEntries: applyAntigravityBackground,
+  workNotes: messageNotes,
   backgroundWork: runningWork,
 });

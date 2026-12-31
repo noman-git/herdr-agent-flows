@@ -1,13 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { host, reset } from "herdr";
 import { adapterOf } from "../mods/agent-flows/runtimes.js";
 import { newWork, runningWork } from "../mods/agent-flows/runtimes/background.js";
-import { scanBackgroundGrowth } from "../mods/agent-flows/session.js";
+import { PilotSession, readWork, scanBackgroundGrowth, workAt } from "../mods/agent-flows/session.js";
 
 const T0 = Date.parse("2026-12-20T10:00:00Z"), MIN = 60000;
 const iso = (ms) => new Date(T0 + ms).toISOString();
@@ -88,8 +88,29 @@ test("Antigravity: a timer runs until the message it sends, and at the latest wh
   assert.equal(at(agy, [...list, system(30000, "Check the load test")], 36000).count, 0);
 });
 
-test("Codex and other runtimes record no background work", () => {
-  for (const id of ["codex", "opencode", "pi"]) {
+const codex = adapterOf("codex");
+const recorded = (name) => codex.parseEntries(readFileSync(new URL(`./fixtures/interrupts/${name}.jsonl`, import.meta.url), "utf8"));
+const onlyLines = (a, list) => a.parseEntries(list.map((e) => JSON.stringify(e)).filter((l) => new RegExp(a.backgroundLines.types).test(l) && new RegExp(a.backgroundLines.keys).test(l)).join("\n"));
+
+test("Codex: a command that runs on and a subagent count until their end records, also after Esc", () => {
+  for (const [name, label] of [["codex-background", "command"], ["codex-subagent", "acme_quotas"], ["codex-normal-subagent", "acme_quotas"]]) {
+    const list = onlyLines(codex, recorded(name)), at = Date.parse(list[0].timestamp);
+    assert.ok(list.length >= 2, name);
+    assert.deepEqual(codex.backgroundWork(codex.applyBackgroundEntries(newWork(), list.slice(0, 1)), { now: at + 5000, since: at - 1000, grewAt: at }), { count: 1, label }, name);
+    assert.equal(codex.backgroundWork(codex.applyBackgroundEntries(newWork(), list), { now: at + 5000, since: at - 1000, grewAt: at }).count, 0, `${name}: the end starts no turn, so it ends at once`);
+  }
+});
+
+test("Codex: a command that ended in its call, and the words in a command's own text, start nothing", () => {
+  const out = (output) => ({ type: "response_item", timestamp: iso(0), payload: { type: "function_call_output", call_id: "c1", output } });
+  const count = (...list) => at(codex, list, 1000).count;
+  assert.equal(count(out("Chunk ID: a1\nWall time: 1.0 seconds\nProcess running with session ID 71794\nOutput:\n")), 1);
+  assert.equal(count(out("Chunk ID: a1\nWall time: 1.0 seconds\nProcess exited with code 0\nOutput:\nProcess running with session ID 71794\n")), 0);
+  assert.equal(count(...recorded("codex-tool")), 0, "a foreground command that Esc stopped has no start record");
+});
+
+test("other runtimes record no background work", () => {
+  for (const id of ["opencode", "pi"]) {
     const a = adapterOf(id);
     assert.equal(a.backgroundLines, null, id);
     assert.equal(a.backgroundWork(newWork(), { now: T0, since: 0 }), null, id);
@@ -204,5 +225,53 @@ test("a file that is not there, a read that is cut and one that fails give null"
     }
     host.exec = async () => { throw new Error("timeout"); };
     assert.equal(await scanBackgroundGrowth({ path }, claude.backgroundLines), null);
+  });
+});
+
+test("a run's node and a pilot read the same work in parts, and it ends once", async () => {
+  await onDisk(async (path) => {
+    const now = Date.now(), at = (ms) => new Date(now + ms).toISOString();
+    const add = (e) => appendFileSync(path, `${JSON.stringify(e)}\n`);
+    const known = workAt(path), s = new PilotSession({ dataDir: "/d", modDir: "/m", canvas: "shop" });
+    s.transcriptPath = path;
+    s.marker = async () => ({ runtime: "claude", started: at(-60000) });
+    const both = async () => {
+      const got = await readWork(known, claude);
+      const node = claude.backgroundWork(known.state, { since: now - 60000, grewAt: got.grewAt });
+      assert.deepEqual(await s.work(), node);
+      return node.count;
+    };
+    assert.equal(await both(), 0);
+    add({ type: "user", timestamp: at(-120000), toolUseResult: { backgroundTaskId: "old" }, message: { content: [] } });
+    assert.equal(await both(), 0, "work from before the pilot's terminal started ended with its last one");
+    add({ type: "user", timestamp: at(-9000), toolUseResult: { backgroundTaskId: "b1" }, message: { content: [] } });
+    add({ type: "user", timestamp: at(-9000), toolUseResult: { isAsync: true, agentId: "a1", description: "Check the quotas" }, message: { content: [] } });
+    assert.equal(await both(), 2);
+    const from = known.from;
+    add({ type: "user", timestamp: at(-8000), toolUseResult: { task_id: "b1" }, message: { content: [] } });
+    assert.equal(await both(), 1, "TaskStop ends work at once");
+    assert.ok(known.from > from);
+    add({ type: "queue-operation", operation: "enqueue", timestamp: at(-7000), content: "<task-notification><task-id>a1</task-id><status>completed</status></task-notification>" });
+    assert.equal(await both(), 0);
+    s.marker = async () => ({ runtime: "opencode" });
+    assert.equal(await s.work(), null, "a runtime with no record");
+  });
+});
+
+test("Antigravity: a task that ended after Esc ends by its message file, which its transcript does not have", async () => {
+  await onDisk(async (file) => {
+    const root = join(file, "..", ".system_generated"), path = join(root, "logs", "transcript.jsonl"), dir = new URL("./fixtures/interrupts/", import.meta.url);
+    mkdirSync(join(root, "logs"), { recursive: true });
+    writeFileSync(path, readFileSync(new URL("antigravity-background.jsonl", dir)));
+    const known = workAt(path), since = Date.parse("2026-12-29T12:53:00Z");
+    const count = (now, grewAt) => agy.backgroundWork(known.state, { now: Date.parse(now), since, grewAt: Date.parse(grewAt) }).count;
+    assert.ok(await readWork(known, agy));
+    assert.equal(count("2026-12-29T12:54:30Z", "2026-12-29T12:53:59Z"), 1, "no folder of messages: the task runs");
+    mkdirSync(join(root, "messages"));
+    writeFileSync(join(root, "messages", "a.json"), JSON.stringify({ sender: "other-agent", content: "Hello", timestamp: "2026-12-29T12:54:00Z" }));
+    writeFileSync(join(root, "messages", "b.json"), readFileSync(new URL("antigravity-background-message.json", dir)));
+    assert.ok(await readWork(known, agy));
+    assert.equal(count("2026-12-29T12:54:38Z", "2026-12-29T12:53:59Z"), 1, "5 seconds for a new turn");
+    assert.equal(count("2026-12-29T12:54:41Z", "2026-12-29T12:53:59Z"), 0);
   });
 });

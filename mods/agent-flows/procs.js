@@ -19,9 +19,10 @@ export const PS_ARGS = ["-axo", "pid=,ppid=,pgid=,uid=,tty=,rss=,lstart=,command
 const SYSTEM = /\.app\/Contents\/|^\/System\/|^\/usr\/libexec\/|^\/usr\/sbin\/|^\/sbin\/|\/Library\//;
 /**
  * The same for Linux: the desktop's own programs, apps outside /usr/bin, and Herdr with the core that holds every
- * terminal, whose folder can be a worktree when it was started from there.
+ * terminal, whose folder can be a worktree when it was started from there. The path of Herdr can have spaces, so any
+ * command line with one of its names after a slash counts as Herdr.
  */
-const SYSTEM_LINUX = /^\/(?:opt|snap|sbin|usr\/(?:lib|libexec|sbin|share))\/|^\(sd-pam\)|^(?:\S*\/)?(?:hc|herdr-core|herdr-app)(?:\s|$)/;
+const SYSTEM_LINUX = /^\/(?:opt|snap|sbin|usr\/(?:lib|libexec|sbin|share))\/|^\(sd-pam\)|^(?:.*\/)?(?:hc|herdr-core|herdr-app)(?:\s|$)/;
 const MONTHS = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 };
 const LINE = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\d+)\s+\w{3}\s+(\w{3})\s+(\d+)\s+(\d+):(\d+):(\d+)\s+(\d{4})\s+(.*)$/;
 
@@ -188,15 +189,23 @@ async function uid() {
 const real = (path) => String(path ?? "").replace(/^\/private(?=\/)/, "").replace(/\/+$/, "");
 const inside = (path, folder) => Boolean(folder) && (path === folder || path.startsWith(`${folder}/`));
 
-/** Prints the folder of each pid in the form of lsof, from /proc, as Linux may have no lsof. */
-const PROC_CWDS = 'for p; do d=$(/usr/bin/readlink "/proc/$p/cwd" 2>/dev/null) && printf "p%s\\nn%s\\n" "$p" "${d% (deleted)}"; done; true';
+/**
+ * Prints each pid and its folder from /proc, as Linux may have no lsof, each with a NUL after it: a folder's name can
+ * have newlines, also at its end, which $(...) alone would drop.
+ */
+const PROC_CWDS = 'for p; do d=$(/usr/bin/readlink -n "/proc/$p/cwd" 2>/dev/null && printf /) || continue; d=${d%/}; printf "%s\\0%s\\0" "$p" "${d% (deleted)}"; done; true';
+
+/** Each process's folder in the text of PROC_CWDS, by pid. */
+function parseProcCwds(text) {
+  const out = new Map(), parts = String(text ?? "").split("\0");
+  for (let i = 0; i + 1 < parts.length; i += 2) out.set(Number(parts[i]), parts[i + 1]);
+  return out;
+}
 
 /** The folder of each of `pids`, by pid; a process that ended has none. */
 async function readCwds(pids) {
-  const r = isLinux()
-    ? await exec("/bin/sh", ["-c", PROC_CWDS, "sh", ...pids.map(String)], { timeout: 15000 })
-    : await exec("/usr/sbin/lsof", ["-a", "-d", "cwd", "-Fpn", "-p", pids.join(",")], { timeout: 15000 });
-  return parseCwds(r.stdout);
+  if (isLinux()) return parseProcCwds((await exec("/bin/sh", ["-c", PROC_CWDS, "sh", ...pids.map(String)], { timeout: 15000 })).stdout);
+  return parseCwds((await exec("/usr/sbin/lsof", ["-a", "-d", "cwd", "-Fpn", "-p", pids.join(",")], { timeout: 15000 })).stdout);
 }
 
 /**

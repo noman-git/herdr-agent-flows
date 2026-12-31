@@ -1,0 +1,14 @@
+  to one parent tenant account. When the firm ran a dry run against the staging environment, half of their warehouses got blocked while the 
+  that behavior before because every older test only sent traffic from a single API key at a time.
+  "We need to know what the quota tests actually check," Nadia said, setting her mug down. "Not what the docs claim they check."
+  Tariq pulled his laptop closer and opened the test directory. "There are fourteen files in the quota suite. Most of them were written two 
+  never updated the fixtures when we added parent accounts and shared pools."
+  Across the table, Mei flipped open a yellow notebook. "And the clock," she added. "Do not forget the clock. Last month we saw a flaky fail
+  seconds, the next run failed with a count of sixty
+  ⎿  Interrupted · What should Antigravity CLI do instead?
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ● Agent(self: Sleep Runner) · Gemini Helium  Waiting for 1 background task · 14s
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+? for shortcuts                                                                                                                             

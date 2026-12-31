@@ -1,0 +1,351 @@
+{
+ "about": "Herdr status and turn count before and after Esc. Recorded 2026-12-29 with Claude Code 2.1.358, Codex 0.179.0 and Antigravity 1.6.5.",
+ "claude-text": [
+  {
+   "when": "before",
+   "state": "working",
+   "turn": 0
+  },
+  {
+   "when": "after0",
+   "state": "idle",
+   "turn": 1
+  },
+  {
+   "when": "after3",
+   "state": "idle",
+   "turn": 1
+  },
+  {
+   "when": "rest",
+   "state": "done",
+   "turn": 2
+  }
+ ],
+ "claude-tool": [
+  {
+   "when": "before",
+   "state": "working",
+   "turn": 0
+  },
+  {
+   "when": "after0",
+   "state": "idle",
+   "turn": 1
+  },
+  {
+   "when": "after3",
+   "state": "idle",
+   "turn": 1
+  },
+  {
+   "when": "rest",
+   "state": "done",
+   "turn": 2
+  }
+ ],
+ "claude-permission": [
+  {
+   "when": "before",
+   "state": "working",
+   "turn": 0
+  },
+  {
+   "when": "after0",
+   "state": "idle",
+   "turn": 1
+  },
+  {
+   "when": "after3",
+   "state": "idle",
+   "turn": 1
+  }
+ ],
+ "claude-background": [
+  {
+   "when": "before",
+   "state": "working",
+   "turn": 0
+  },
+  {
+   "when": "after0",
+   "state": "idle",
+   "turn": 1
+  },
+  {
+   "when": "after3",
+   "state": "idle",
+   "turn": 1
+  },
+  {
+   "when": "later",
+   "state": "working",
+   "turn": 1
+  }
+ ],
+ "claude-subagent": [
+  {
+   "when": "before",
+   "state": "working",
+   "turn": 0
+  },
+  {
+   "when": "after0",
+   "state": "working",
+   "turn": 0
+  },
+  {
+   "when": "after3",
+   "state": "working",
+   "turn": 0
+  },
+  {
+   "when": "late",
+   "state": "working",
+   "turn": 0
+  },
+  {
+   "when": "late3",
+   "state": "done",
+   "turn": 1
+  }
+ ],
+ "claude-no-output": [
+  {
+   "when": "before",
+   "state": "working",
+   "turn": 0
+  },
+  {
+   "when": "after0",
+   "state": "idle",
+   "turn": 1
+  },
+  {
+   "when": "after3",
+   "state": "idle",
+   "turn": 1
+  }
+ ],
+ "claude-normal": [
+  {
+   "when": "rest",
+   "state": "done",
+   "turn": 1
+  }
+ ],
+ "claude-normal-subagent": [
+  {
+   "when": "rest",
+   "state": "working",
+   "turn": 0
+  }
+ ],
+ "codex-text": [
+  {
+   "when": "before",
+   "state": "working",
+   "turn": 0
+  },
+  {
+   "when": "after0",
+   "state": "idle",
+   "turn": 1
+  },
+  {
+   "when": "after3",
+   "state": "idle",
+   "turn": 1
+  },
+  {
+   "when": "resumed",
+   "state": "done",
+   "turn": 2
+  }
+ ],
+ "codex-tool": [
+  {
+   "when": "before",
+   "state": "working",
+   "turn": 0
+  },
+  {
+   "when": "after0",
+   "state": "idle",
+   "turn": 1
+  },
+  {
+   "when": "after3",
+   "state": "idle",
+   "turn": 1
+  }
+ ],
+ "codex-background": [
+  {
+   "when": "before",
+   "state": "working",
+   "turn": 0
+  },
+  {
+   "when": "after0",
+   "state": "idle",
+   "turn": 1
+  },
+  {
+   "when": "after3",
+   "state": "idle",
+   "turn": 1
+  }
+ ],
+ "codex-subagent": [
+  {
+   "when": "before",
+   "state": "working",
+   "turn": 0
+  },
+  {
+   "when": "after0",
+   "state": "idle",
+   "turn": 1
+  },
+  {
+   "when": "after3",
+   "state": "idle",
+   "turn": 1
+  },
+  {
+   "when": "late",
+   "state": "idle",
+   "turn": 1
+  },
+  {
+   "when": "late3",
+   "state": "idle",
+   "turn": 1
+  },
+  {
+   "when": "later",
+   "state": "idle",
+   "turn": 1
+  }
+ ],
+ "codex-normal": [
+  {
+   "when": "rest",
+   "state": "done",
+   "turn": 1
+  }
+ ],
+ "codex-normal-subagent": [
+  {
+   "when": "before",
+   "state": "done",
+   "turn": 1
+  },
+  {
+   "when": "end",
+   "state": "done",
+   "turn": 1
+  }
+ ],
+ "antigravity-text": [
+  {
+   "when": "before",
+   "state": "working",
+   "turn": 1
+  },
+  {
+   "when": "after0",
+   "state": "idle",
+   "turn": 2
+  },
+  {
+   "when": "after3",
+   "state": "idle",
+   "turn": 2
+  },
+  {
+   "when": "resumed",
+   "state": "done",
+   "turn": 3
+  }
+ ],
+ "antigravity-tool": [
+  {
+   "when": "before",
+   "state": "working",
+   "turn": 1
+  },
+  {
+   "when": "after0",
+   "state": "idle",
+   "turn": 2
+  },
+  {
+   "when": "after3",
+   "state": "idle",
+   "turn": 2
+  }
+ ],
+ "antigravity-background": [
+  {
+   "when": "before",
+   "state": "working",
+   "turn": 1
+  },
+  {
+   "when": "after0",
+   "state": "idle",
+   "turn": 2
+  },
+  {
+   "when": "after3",
+   "state": "idle",
+   "turn": 2
+  },
+  {
+   "when": "later",
+   "state": "idle",
+   "turn": 2
+  },
+  {
+   "when": "end",
+   "state": "idle",
+   "turn": 2
+  }
+ ],
+ "antigravity-subagent": [
+  {
+   "when": "before",
+   "state": "working",
+   "turn": 1
+  },
+  {
+   "when": "after0",
+   "state": "idle",
+   "turn": 2
+  },
+  {
+   "when": "after3",
+   "state": "idle",
+   "turn": 2
+  },
+  {
+   "when": "later",
+   "state": "idle",
+   "turn": 2
+  },
+  {
+   "when": "end",
+   "state": "idle",
+   "turn": 3
+  }
+ ],
+ "antigravity-normal": [
+  {
+   "when": "rest",
+   "state": "done",
+   "turn": 2
+  }
+ ]
+}

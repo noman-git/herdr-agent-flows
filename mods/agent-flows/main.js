@@ -32,6 +32,7 @@ import { readProcesses } from "./procs.js";
 import { processSection } from "./procview.js";
 import { CALL_MS, GONE, Queue, plain, stepsWhile } from "./queue.js";
 import { Steps } from "./steps.js";
+import { SEND_GRACE_MS } from "./turn.js";
 import { MOD, sharedKey } from "./modname.js";
 
 const TICK_MS = 3000;
@@ -155,11 +156,12 @@ export function pilotFor(canvas = "", flow = null) {
 }
 
 /** Post-send wake window: right after hc send, a live terminal may still report idle/done for a few seconds. */
-export const HANDOFF_WAKE_MS = 10000;
+export const HANDOFF_WAKE_MS = SEND_GRACE_MS;
 
 /**
  * Whether pilot `p` is busy and should wait for the next pass before taking a hand-off. Checks `p.starting`, live
- * terminal status via `p.info(false)`, and `p.sentAt` within HANDOFF_WAKE_MS. Falls back to `status.json` `working`
+ * terminal status via `p.info(false)`, `p.sentAt` within HANDOFF_WAKE_MS, and its turn (see turnOf): one that Esc stopped
+ * is over also while Herdr still says "working", and one with background work is not over yet. Falls back to `status.json` `working`
  * only when the terminal is live and reports `status === null` (generic runtimes without Herdr status), so a stale
  * `status.json` `"working"` never blocks a stopped, idle, done, or errored pilot. A start that makes no more steps is
  * ended, so that the hand-off can start the pilot again.
@@ -172,7 +174,10 @@ export async function pilotBusy(p, now = Date.now()) {
   }
   const info = await p.info(false).catch(() => null);
   if (info?.state !== "live") return false;
-  if (info.status === "working" || info.status === "blocked") return true;
+  if (info.status === "blocked") return true;
+  const { state: turn } = await p.turnNow(info.statusInfo).catch(() => ({ state: info.status }));
+  if (turn === "stopped") return false;
+  if (info.status === "working" || turn === "background") return true;
   if (p.sentAt && now - p.sentAt < HANDOFF_WAKE_MS) return true;
   if (info.status === null) return parseStatus(await readText(p.paths.status))?.state === "working";
   return false;
@@ -212,6 +217,9 @@ function handoffResultNote(name, st) {
   }
   return null;
 }
+
+/** The notification for a pilot whose turn the Esc `stop` ended: one for each Esc. */
+const stoppedNote = (name, stop) => ({ kind: "stopped", key: `stopped:${stop.id}`, title: `The pilot of ${name} stopped`, body: "", level: "warning" });
 
 /**
  * Polls active background hand-off pilots on runner ticks whenever no view for that canvas is shown. Notifies when
@@ -285,7 +293,15 @@ export async function pollBackgroundHandoffs(now = Date.now(), live = () => true
       continue;
     }
     clearPilotAlert(canvas);
-    if (entry.turn && (state === "idle" || state === "done") && (!p.sentAt || now - p.sentAt >= HANDOFF_WAKE_MS)) {
+    const { state: turn, stop } = await p.turnNow(info.statusInfo).catch(() => ({ state, stop: null }));
+    if (!live()) return;
+    if (entry.turn && turn === "stopped" && stop.at > (p.sentAt ?? 0)) {
+      notifyCanvasPilot(canvas, flow, stoppedNote(name, stop));
+      bgHandoffs.delete(canvas);
+      continue;
+    }
+    if (turn === "background") entry.idleTicks = 0;
+    else if (entry.turn && (state === "idle" || state === "done") && (!p.sentAt || now - p.sentAt >= HANDOFF_WAKE_MS)) {
       entry.idleTicks = (entry.idleTicks ?? 0) + 1;
       if (entry.idleTicks >= 2) bgHandoffs.delete(canvas);
     } else {
@@ -347,6 +363,8 @@ export async function handOff(h, cx, r = runner, steps = new Steps()) {
 const LOAD_STALL_MS = 6000;
 /** A gap between view passes longer than this is a pause of the app, such as a sleep of the Mac, not a stall. */
 const PASS_GAP_MS = 5000;
+/** How long the transcript of a hidden canvas's pilot is read after its status changed: an Esc can reach the file later. */
+const HIDDEN_READ_MS = 6000;
 /** How long the click loop may miss its polls before a view starts both loops again. */
 const CLICK_STALL_MS = 3000;
 /** When a view's pass last checked the runner (Date.now()). */
@@ -656,7 +674,7 @@ export default class AgentFlows extends View {
       return true;
     }));
     if (this.canvas) this.shareCanvas();
-    if (moved || pv.phase === "working") cx.notify();
+    if (moved || pv.phase === "working" || pv.result === "background") cx.notify();
     if (this.canvas && tick % 3 === 0) await on(this.writeNow(pv, on).catch(() => {}));
     if (runner && runner.version !== this.seen) {
       this.editor.prepare();
@@ -707,8 +725,10 @@ export default class AgentFlows extends View {
   }
 
   /**
-   * While the canvas tab is hidden, watches only Herdr's status for its pilot's terminal, which costs no file read, and
-   * posts a notification when the pilot starts to wait for you or ends a turn with a new answer or a plan. Its click
+   * While the canvas tab is hidden, watches Herdr's status for its pilot's terminal, and posts a notification when the
+   * pilot starts to wait for you or ends a turn with a new answer or a plan. While the pilot works, and for HIDDEN_READ_MS
+   * after its status changed, it also reads its transcript: Esc stops a turn, and Herdr can go on to say "working", as
+   * while a subagent of Claude Code runs. Each Esc gives one notification, once no work of that turn runs. A click
    * opens the canvas (see notices.js), where the prompt box shows the question, the plan or the answer. A status counts
    * as seen once its notification is out, so that a pass which takes the place of a stopped one posts it.
    */
@@ -717,14 +737,23 @@ export default class AgentFlows extends View {
     const i = s ? await on(s.info(undefined, null, on).catch(() => null)) : null;
     const st = i?.state === "live" ? i.statusInfo : null;
     const state = st?.state ?? null;
-    const was = this.hiddenState;
+    const was = this.hiddenState, first = was === undefined;
+    if (first || state !== was) this.hiddenAt = Date.now();
     if (was !== undefined && state !== was) {
       await this.noteHidden(pv, s, st, state, was, on, live, limit).catch((e) => {
         if (e !== GONE) this.hiddenState = state;
         throw e;
       });
+    } else if (s && st && (state === "working" || pv.result === "background" || Date.now() - this.hiddenAt < HIDDEN_READ_MS)) {
+      await on(pv.follow(s, st, live, limit).catch(() => {}));
     }
     this.hiddenState = state;
+    const stop = pv.result === "stopped" && pv.live?.state === "stopped" ? pv.live : null;
+    if (stop && !first && stop.id !== this.hiddenStop) {
+      const note = stoppedNote(this.editor.history.now?.name || this.canvas, stop);
+      this.notifyPilot(note.title, note.body, note.level, note);
+    }
+    if (stop || first) this.hiddenStop = stop?.id ?? null;
   }
 
   /** Posts what a change of a hidden canvas's pilot from status `was` to `state` calls for (see watchHidden). */

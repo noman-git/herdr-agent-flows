@@ -3,7 +3,7 @@
 // No Herdr imports: tests load this file as it is. The texts are Claude Code 2.1.352's; tests/fixtures/agent-states
 // holds the screens and transcript lines they come from.
 
-import { toolWords, typed } from "./sessionstate.js";
+import { interruptMark, toolWords, typed } from "./sessionstate.js";
 
 /** What Try again types into an agent that stopped on an API error, a node's or the pilot's. */
 export const TRY_AGAIN = "Try again: the last API call failed. Carry on with this round.";
@@ -38,7 +38,7 @@ export function resetsOf(text) {
 }
 
 /**
- * What the transcript entries after the person's last message say: the last API error (an `isApiErrorMessage` entry
+ * What the transcript entries after the person's last message, or after an Esc that stopped the turn, say: the last API error (an `isApiErrorMessage` entry
  * with no answer after it), Claude Code's notes about a limit's wait, the requests since the last message (each try
  * writes an `api-request` entry, so 2 or more mean a retry), and the tool that runs now.
  */
@@ -46,10 +46,12 @@ export function transcriptSignals(list) {
   let error = null, waits = null, stopped = null, tries = 0, last = "";
   const pending = new Map();
   for (const e of list ?? []) {
-    if (typed(e)) {
+    const stop = interruptMark(e) && !e.isSidechain;
+    if (typed(e) || stop) {
       error = waits = stopped = null;
       tries = 0;
     }
+    if (stop) pending.clear();
     if (e?.type === "api-request" && (!e.querySource || e.querySource === "repl_main_thread")) tries += 1;
     if (e?.type === "assistant" || e?.type === "user") {
       if (e.type === "assistant") tries = 0;

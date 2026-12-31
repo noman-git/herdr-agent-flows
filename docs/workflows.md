@@ -150,7 +150,18 @@ An agent node whose agent ended its turn with no report while its terminal is al
 - Claude Code: a Bash command in the background, an async Agent, and a Monitor with a time limit, each until its task notification has a status, or TaskStop. A persistent Monitor does not count.
 - Antigravity: a command or timer that runs as a background task, until the system message that it finished or was canceled, or `manage_task` ends it. A daemon and a subagent do not count.
 - Work that ended counts for 5 more seconds, as its end starts the agent's next turn. Work with no time limit counts until the transcript got nothing new for 30 minutes.
-- Codex and the other runtimes record no such work.
+- Codex: a command that still runs when its call returns, until its transcript records the command's end, and a subagent, until its last activity ends.
+- OpenCode, Pi, Amp, Cursor Agent and GitHub Copilot CLI record no such work.
+
+**An agent that you interrupt.** Esc in the agent's terminal ends its turn. The runner finds it in the transcript of Claude Code, Codex and Antigravity (`interrupt` in the runtime's file), not in Herdr's status, which can go on to say "working". Only an Esc after `roundAt` and `bound` counts. Its key is the session and the event.
+
+- The runner reads the round's report first, and a report that is there counts as usual.
+- With no report and with background work, the node keeps `bg` with `stop`, the key, and reads "◐ in background". When the work ends and the agent starts no new turn, the node is interrupted.
+- Else the node is `needs` with `problem` "<node> was interrupted", `interrupted`, the key, and `reply` with `interrupted: true`. It reads "● interrupted" and sends one notification, "<run> #<number>: <node> was interrupted". Its card always has Ask for the report.
+- `interrupted` stays on the node after its card goes, so the same Esc opens no second card and sends no second notification, also after `dismiss-reply`, a new round or a reload of the mod.
+- A working status from Herdr does not take the card away. A `tell`, or a new message in the agent's transcript after the Esc, does: the node works again in the same round.
+- An Esc that reaches the transcript after the node already waits for your reply changes the words of that card and sends no second notification.
+- Other runtimes show the usual reply card after Esc.
 
 **The wait after input.** Right after a send, Herdr still shows the last turn's idle or done for a moment, and a new agent shows idle for about half a second before it takes its brief. When Agent Flows gives a node input (a new round, or a `tell` that takes `reply` away, as the card's Send and Ask for the report do), the node keeps `wake: {"at", "turn"}`: the time of the input, and Herdr's turn count for its terminal then (null when not known yet). While the node keeps `wake`, an idle or done status reads no report, and the node reads "◐ working" with no card. Any other status, such as working or blocked, ends the wait. Herdr's turn count above `wake.turn`, or 20 seconds since the input (`WAKE_MS` in run.js), also ends it, and that idle or done reads the report as before. At 20 seconds the runner sends the status again with no change, so the read happens. When the node takes a new terminal, such as an agent that starts again with `--resume`, it forgets its `turn`, and `wake.turn` is 0, as Herdr counts the new terminal's turns from 0. An agent that works and then ends its turn with no report still waits for your reply at once. One that ends a real turn with no report in under 20 seconds, with no working status and no turn change seen, shows its card up to 20 seconds late.
 

@@ -7,7 +7,7 @@ import { AGENT_DEFAULTS } from "./editing.js";
 import { FIELDS, notGitText } from "./fields.js";
 import { GROUP_COLORS, LIMITS, LOOP_MODES, VERSION } from "./flow.js";
 import { KINDS, PORT_TYPES, TEMPLATES, needsOf, titleOf } from "./templates.js";
-import { ACTIVE, replyClosed, shownState } from "./run.js";
+import { ACTIVE, interrupted, replyClosed, shownState } from "./run.js";
 import { MOD, copyCode } from "./modname.js";
 import { DEFAULT_RUNTIME, MODEL_NAME, RUNTIMES, pilotRuntimeArgv, runtimeOf, startArgv } from "./runtimes.js";
 
@@ -164,10 +164,11 @@ const dateOf = (ms) => {
 /** Where a run works, for now.md: " Worktree <path>.", " Folder <path>, the canvas folder.", or "". */
 const whereOf = (r) => (r.where === "folder" ? (r.folder ? ` Folder ${r.folder}, the canvas folder.` : "") : r.worktree ? ` Worktree ${r.worktree}.` : "");
 
-/** A node's state for now.md: an agent that rests with no report, or waits for its background work, says so. */
+/** A node's state for now.md: an agent that rests with no report, was interrupted, or waits for its background work, says so. */
 function stateWords(n, status) {
   if (ACTIVE.includes(status) && replyClosed(n)) return "reply closed";
   if (ACTIVE.includes(status) && n.state === "working" && n.bg) return "working in background";
+  if (ACTIVE.includes(status) && interrupted(n)) return "interrupted";
   return shownState(n, status);
 }
 

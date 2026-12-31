@@ -29,6 +29,7 @@ import { agentIcon, button, cutLines, icon, iconButton, label, linesOf, optionRo
 import { openChat } from "./chatdialog.js";
 import { isNew, noteAnswer, seeAnswer, seeShown } from "./seen.js";
 import { GONE, Queue, plain } from "./queue.js";
+import { atRest, turnOf } from "./turn.js";
 import { SendAttempt } from "./sending.js";
 import { ACTIVE } from "./run.js";
 import { dialogOf, entries, firstLine, toolWords } from "./sessionstate.js";
@@ -49,6 +50,8 @@ const PART_WAIT_MS = 5000;
 const PART_GRACE_MS = 1000;
 /** A working pilot whose transcript has not changed for this long looks stuck. */
 const STUCK_MS = 60000;
+/** How long after a request starts a pilot at rest may still be about to begin it. */
+const END_MS = 8000;
 import { MAX_IMAGES, cleanImages, coverFit, imageRel, messageText, removeImage, saveClipboardImage } from "./pasteimage.js";
 import { MOD, sharedKey } from "./modname.js";
 
@@ -76,21 +79,22 @@ const TILE_W = 106, TILE_H = 64, HELD_MS = 1000;
 /**
  * How the review bar lays itself out in a canvas `canvasWidth` wide so it never overflows or clips Keep and Discard.
  * Gives `maxW`, how many rows the bar takes (1 to 3), whether the main row splits into title and actions (`splitMain`),
- * whether the space note sits on its own row (`noteBelow`), whether the count of kept changes is left out for lack of
- * room (`hideKept`), and the `top` offset for the change list below it.
+ * whether the space note sits on its own row (`noteBelow`), whether the count of kept changes, and then the check's
+ * result, are left out for lack of room (`hideKept`, `hideCheck`), and the `top` offset for the change list below it.
  */
 export function reviewLayout(canvasWidth, { title = "", fresh = false, note = "", kept = "", check = "", keepLabel = "Keep  ⌘↵" } = {}) {
   const maxW = Math.max(240, (canvasWidth ?? 800) - 28);
   const GAP = 10, PAD = 28;
   const headW = 16 + GAP + Math.ceil(title.length * 6.8) + (fresh ? GAP + 36 + GAP + 170 : 0);
   const btn = (s) => Math.ceil(String(s).length * 6.8) + 30;
-  const actionsW = Math.ceil(kept.length * 6.2) + GAP + Math.ceil(check.length * 6.2) + GAP + btn(keepLabel) + GAP + btn("Discard  esc");
+  const checkW = Math.ceil(check.length * 6.2) + GAP + btn(keepLabel) + GAP + btn("Discard  esc");
+  const actionsW = (kept ? Math.ceil(kept.length * 6.2) + GAP : 0) + checkW;
   const noteW = note ? Math.ceil(note.length * 6.2) : 0;
   const mainW = PAD + headW + GAP + actionsW;
   const oneRow = mainW + (note ? GAP + noteW : 0);
   if (oneRow <= maxW) return { maxW, mainW: oneRow, rows: 1, splitMain: false, noteBelow: false, top: 70 };
   if (mainW <= maxW) return { maxW, mainW, rows: 2, splitMain: false, noteBelow: Boolean(note), top: 96 };
-  return { maxW, mainW: maxW, rows: note ? 3 : 2, splitMain: true, hideKept: PAD + actionsW > maxW, noteBelow: Boolean(note), top: note ? 128 : 104 };
+  return { maxW, mainW: maxW, rows: note ? 3 : 2, splitMain: true, hideKept: PAD + actionsW > maxW, hideCheck: PAD + checkW > maxW, noteBelow: Boolean(note), top: note ? 128 : 104 };
 }
 
 /** The buttons of the review bar's message line while the canvas has unsaved edits. */
@@ -109,6 +113,21 @@ export function messageLayout(maxW, mainW, text, actions = false) {
   const lines = linesOf(text, 6.6, below || !actions ? inner : inner - buttonsW);
   const rows = lines * 18;
   return { w, below, h: 6 + 9 + (below ? rows + 6 + 26 : Math.max(rows, actions ? 26 : 0)) };
+}
+
+/** The most lines of the bar that the pilot's "Left out" note takes; its tooltip has all of it. */
+const LEFT_LINES = 3;
+
+/**
+ * The lines of the review bar that say what a new canvas is, `items` as `{text, max}`, in a bar at most `maxW` wide
+ * whose other rows are `mainW` wide: the bar's width `w`, how much higher they make the bar, `h`, and `texts`, each item's
+ * text cut to its `max` lines.
+ */
+export function aboutLayout(maxW, mainW, items) {
+  const PAD = 28, PX = 6.6;
+  const w = Math.min(maxW, Math.max(mainW, ...items.map((x) => PAD + Math.ceil(x.text.length * PX))));
+  const texts = items.map((x) => (x.max ? cutLines(x.text, PX, w - PAD, x.max).text : x.text));
+  return { w, texts, h: 6 + 9 + texts.reduce((n, x) => n + 18 * linesOf(x, PX, w - PAD), 0) + 2 * (texts.length - 1) };
 }
 
 /** The narrowest the prompt box's text field gets, and the narrowest the state text gets on the input row. */
@@ -504,6 +523,13 @@ export class PilotView {
     this.doubt = null;
     /** The warning of a send that ended with no answer that the last poll saw (see endSend): each view draws a new one. */
     this.drawnWarning = null;
+    /** What the pilot's turn is now (see turnOf in turn.js), or null before the first read and with no terminal. */
+    this.result = null;
+    /**
+     * The request whose turn ended with no result, `{turn, started, over}`, or null (see endTurn). `over` is false from
+     * the box's Stop until a poll sees that end: the pilot's status and transcript can say "working" for about a second more.
+     */
+    this.rested = null;
   }
 
   /** The runtime, model and effort the canvas picked for its pilot, or null for config.json's or Claude Code. */
@@ -562,8 +588,11 @@ export class PilotView {
     });
   }
 
-  /** True while the pilot is in a turn, by its status file or by what its terminal reports. */
-  get working() { return this.phase === "working" || this.agent === "working"; }
+  /**
+   * True while the pilot is in a turn, or work that it started still runs: by its turn (see readTurn), its status file
+   * or what its terminal reports. A turn that Esc stopped is over, whatever those two say.
+   */
+  get working() { return this.result !== "stopped" && (this.result === "background" || this.phase === "working" || this.agent === "working"); }
 
   /**
    * The field's own submit. In the box of several lines, Enter, Shift+Enter and ⌘↵ each put in a new line first:
@@ -606,6 +635,7 @@ export class PilotView {
         await s.ensure(cx);
         await s.send(messageText(text, images.map((i) => i.path)), cx);
         this.error = "";
+        if (this.result === "stopped") this.result = "working";
       } catch (e) {
         this.error = `The pilot did not get it: ${e.message}`;
         this.input.set_value(text);
@@ -697,7 +727,10 @@ export class PilotView {
 
   /** Reads what the session shows now (readLive) with no other read of the pilot's state, for a view that is hidden. */
   follow(s, status, live, limit) {
-    return this.inTurn((on) => this.readLive(s, status, Boolean(status), on), live, limit);
+    return this.inTurn(async (on) => {
+      const moved = await this.readLive(s, status, Boolean(status), on);
+      return (await this.readTurn(s, status, on)) || moved;
+    }, live, limit);
   }
 
   /**
@@ -742,7 +775,50 @@ export class PilotView {
       changed = true;
     }
     if (await on(this.readLive(s, live ? i.statusInfo : null, live, on))) changed = true;
+    if (await on(this.readTurn(s, live ? i.statusInfo : null, on))) changed = true;
     return moved || changed;
+  }
+
+  /**
+   * Reads what the pilot's turn is now into `this.result` (see turnOf), after readLive; true when it changed. The
+   * background work is read for a turn that Esc stopped, and for a request whose turn ended: again when the turn
+   * changed, and in each poll while some of it runs. A request whose turn is over with no result in status.json ends
+   * here (see endTurn).
+   */
+  async readTurn(s, status, on = plain) {
+    const state = status?.state ?? null, live = this.live;
+    const stop = live?.state === "stopped" ? { id: live.id, at: live.at } : null;
+    const open = this.phase === "working" && Date.now() - (this.started ?? 0) > END_MS;
+    let work = null;
+    if (s.work && (stop || (atRest(state) && (open || this.result === "background")))) {
+      const key = `${stop?.id ?? ""}:${state}:${this.tailRead?.size ?? ""}`;
+      work = key === this.workKey && !this.work?.count ? this.work : await on(s.work(on).catch(() => null));
+      this.workKey = key;
+    } else this.workKey = null;
+    this.work = work;
+    const was = this.result;
+    this.result = status || stop ? turnOf({ state, stop, work, sentAt: s.sentAt }) : null;
+    if (this.rested && ["stopped", "background", "rests"].includes(this.result)) this.rested.over = true;
+    if (this.phase === "working" && this.turn && status && !s.starting && (this.result === "stopped" || (this.result === "rests" && open))) return this.endTurn();
+    return this.result !== was;
+  }
+
+  /**
+   * Ends the clock of a request whose turn ended with no result in status.json, after Esc or by itself: a draft it wrote
+   * goes to the review, else the box takes a new message. The request stays open in `rested`, so that a result that
+   * comes later, or the pilot's next work on it, shows (see lateTurn).
+   */
+  endTurn() {
+    this.rested = { turn: this.turn, started: this.started, over: true };
+    if (this.draft) this.review();
+    else this.phase = "idle";
+    return true;
+  }
+
+  /** Whether status.json `st` says something new about the request that endTurn left open: its result, or that the pilot works on it again. */
+  lateTurn(st) {
+    if (!st || !this.rested || this.rested.turn !== this.turn || st.turn !== this.turn) return false;
+    return st.state !== "working" || (this.phase !== "review" && this.rested.over && this.result === "working");
   }
 
   /**
@@ -1090,6 +1166,14 @@ export class PilotView {
       Object.assign(this, { phase: "working", turn: handed.turn, replaced: null, request: `From ${handed.from}: ${handed.request}`, error: "", status: null, draft: null, base: null, slug: null, changes: [], kept: new Set(), started: Date.now() });
       return true;
     }
+    if (s && this.rested && (this.phase === "idle" || this.phase === "review")) {
+      const st = parseStatus(await on(readText(s.paths.status)));
+      if (this.lateTurn(st)) {
+        const over = st.state !== "working";
+        Object.assign(this, { phase: "working", error: "", status: null, started: over ? this.rested.started : Date.now(), rested: null });
+        if (!over) return true;
+      }
+    }
     if (s && (this.phase === "idle" || this.phase === "failed")) {
       const st = parseStatus(await on(readText(s.paths.status)));
       const last = Math.max(this.turn, this.seenTurn ?? 0);
@@ -1128,10 +1212,7 @@ export class PilotView {
     }
     if ((r.status?.steps.length ?? 0) !== (this.status?.steps.length ?? 0) && this.editor.autoFit) this.editor.needFit = true;
     if (r.status?.turn !== this.turn) {
-      if ((r.agent === "idle" || r.agent === "done") && Date.now() - this.started > 8000) {
-        this.phase = "idle";
-        return true;
-      }
+      // readTurn, which comes next, ends a request whose turn is over: background work can still run, and its result can come later.
       return before !== JSON.stringify([this.status, this.agent, this.phase, this.changes.length]);
     }
     this.status = r.status;
@@ -1260,6 +1341,7 @@ export class PilotView {
     const s = this.session();
     cx.spawn(async (cx) => {
       await s?.stop().catch(() => {});
+      if (this.phase === "working" && this.turn) this.rested = { turn: this.turn, started: this.started, over: false };
       if (this.phase === "working") Object.assign(this, this.draft ? { phase: "review" } : { phase: "idle", error: "You stopped the pilot." });
       if (this.phase === "review") this.review();
       cx.notify();
@@ -1279,6 +1361,16 @@ export class PilotView {
     const flow = mergeFlows(this.base, this.draft, this.changes, this.kept);
     if (!this.base) flow.name = this.name.value().trim() || flow.name;
     return flow;
+  }
+
+  /**
+   * Keeps the changes `ids` and drops the others, for a click in the list. When that brings or takes away the bar's line
+   * of a new canvas with nothing kept (see about), the canvas fits itself again under the bar, if you have not moved it.
+   */
+  keepOnly(ids) {
+    const none = !this.kept.size;
+    this.kept = new Set(ids);
+    if (!this.base && none !== !this.kept.size && this.editor.autoFit) this.editor.needFit = true;
   }
 
   toggle(id) {
@@ -2099,6 +2191,7 @@ export class PilotView {
         if (st.workflow) await this.loadDraft(st.workflow, on);
         return true;
       }
+      Object.assign(this, { turn: st.turn, rested: { turn: st.turn, started: null, over: true } });
     }
     if (handed && Number.isInteger(handed.turn) && handed.turn > 0 && handledIn(await this.ledgerNow(s, on), handed.turn)) {
       if (live || s.starting) {
@@ -2149,7 +2242,7 @@ export class PilotView {
 
   /** Puts the view back to idle, with no write to seen.json. */
   toIdle() {
-    Object.assign(this, { phase: "idle", status: null, draft: null, base: null, slug: null, changes: [], kept: new Set(), error: "", routes: [], batch: [], routeNote: "", replaced: null, parts: null, doubt: null, places: null, reviewNote: null, raw: null, origin: null, baseProblem: "", conflicts: [], taken: new Map() });
+    Object.assign(this, { phase: "idle", status: null, draft: null, base: null, slug: null, changes: [], kept: new Set(), error: "", routes: [], batch: [], routeNote: "", replaced: null, rested: null, parts: null, doubt: null, places: null, reviewNote: null, raw: null, origin: null, baseProblem: "", conflicts: [], taken: new Map() });
   }
 
   // ---- drawing ----------------------------------------------------------------------------------------------------
@@ -2167,10 +2260,15 @@ export class PilotView {
     if (this.sending || this.session()?.starting) return { text: "Starting the pilot", ink: t.working ?? t.blocked, dot: true };
     if (this.restartNeeded) return { text: "The new pilot starts with your next message", ink: t.accent, dot: true };
     const tool = live?.state === "working" && live.text ? ` · ${live.text}` : "";
-    if (this.phase === "working") return this.turn ? { text: `Working · ${clock(Date.now() - (this.started ?? Date.now()))}${tool}`, ink: t.working ?? t.blocked, dot: true } : { text: "Starting", ink: t.working ?? t.blocked, dot: true };
     if (this.phase === "review") return { text: "A draft waits for you on the canvas", ink: t.accent, dot: true };
     if (this.phase === "route") return { text: "Instructions wait for you to send them", ink: t.accent, dot: true };
     if (this.phase === "batch" || this.phase === "batch-view") return { text: "Canvas drafts wait for you", ink: t.accent, dot: true };
+    if (this.result === "stopped") return { text: "Stopped", ink: t.muted, dot: true };
+    if (this.result === "background") {
+      const from = this.phase === "working" ? this.started : this.rested?.turn === this.turn ? this.rested.started : null;
+      return { text: `Working in background${from ? ` · ${clock(Date.now() - from)}` : ""}`, ink: t.working ?? t.blocked, dot: true };
+    }
+    if (this.phase === "working") return this.turn ? { text: `Working · ${clock(Date.now() - (this.started ?? Date.now()))}${tool}`, ink: t.working ?? t.blocked, dot: true } : { text: "Starting", ink: t.working ?? t.blocked, dot: true };
     if (this.agent === "working" || live?.state === "working") return { text: `Working${tool}`, ink: t.working ?? t.blocked, dot: true };
     if (this.unread) return { text: `New answer · ${firstLine(live.text)}`, ink: t.accent, dot: true, chat: true };
     if (this.phase === "failed") return { text: "The last request failed", ink: t.blocked, dot: false };
@@ -2246,13 +2344,37 @@ export class PilotView {
     const fresh = !this.base;
     const title = fresh ? "Pilot draft: new canvas" : `Pilot draft for ${this.base.name}`;
     const note = this.reviewSpaceNote(t, merged);
-    const kept = `${this.kept.size} of ${this.changes.length} kept`;
+    const kept = this.hasList ? `${this.kept.size} of ${this.changes.length} kept` : "";
     const checkText = problems.length ? `${problems.length} problem${problems.length === 1 ? "" : "s"}` : "check passes";
     const keepLabel = `${fresh ? "Save canvas" : "Keep"}  ⌘↵`;
     const bar = reviewLayout(size?.width, { title, fresh, note: note?.text ?? "", kept, check: checkText, keepLabel });
-    const message = this.message(t);
-    if (message) Object.assign(message, messageLayout(bar.maxW, bar.mainW, message.text, message.actions));
-    return { fresh, title, note, kept, checkText, keepLabel, ...bar, message, top: bar.top + (message?.h ?? 0) };
+    const items = this.about(t, problems, merged), message = this.message(t);
+    let width = items.length ? aboutLayout(bar.maxW, bar.mainW, items).w : bar.mainW;
+    if (message) {
+      Object.assign(message, messageLayout(bar.maxW, width, message.text, message.actions));
+      width = message.w;
+    }
+    const about = items.length ? { items, ...aboutLayout(bar.maxW, width, items) } : null;
+    return { fresh, title, note, kept, checkText, keepLabel, ...bar, about, message, top: bar.top + (about?.h ?? 0) + (message?.h ?? 0) };
+  }
+
+  /** Whether the review shows the list of changes: a new canvas with nothing but Requests has no change to list. */
+  get hasList() { return this.phase === "review" && Boolean(this.base || this.changes.length); }
+
+  /**
+   * What the bar says about a new canvas with no kept change, as `[{text, color, max}]`. With no change to list: what
+   * the canvas is, or its problems, and what the pilot left out. After Drop all: what Save canvas saves. Else empty.
+   */
+  about(t, problems, merged = this.merged()) {
+    if (this.base || this.kept.size) return [];
+    const n = merged.nodes.filter((x) => x.kind === "request").length;
+    if (this.changes.length) {
+      return [{ text: `Nothing is kept. ${problems.length ? "Save canvas is off until the check passes." : `Save canvas saves only the ${n === 1 ? "Request" : `${n} Requests`}.`}`, color: t.foreground }];
+    }
+    const out = problems.length ? problems.slice(0, 3).map((p) => ({ text: `▲ ${p.text}`, color: t.blocked }))
+      : [{ text: n === 1 ? "New blank canvas" : `New canvas with ${n} Requests`, color: t.foreground }];
+    if (this.status?.leftOut) out.push({ text: `Left out: ${this.status.leftOut}`, color: t.muted, max: LEFT_LINES });
+    return out;
   }
 
   /** The room that the editor's fit() leaves at the top: in a review, for all rows of the bar and the pins over the nodes. */
@@ -2277,8 +2399,17 @@ export class PilotView {
     return Boolean(this.acting || e.saves || e.saving || e.deletes?.open || e.conflict?.open);
   }
 
+  /**
+   * Whether the review has something to write: a change you keep, or a new canvas that passes the check, which is
+   * saved with only its Requests when no change is kept. The Save canvas button and ⌘↵ both ask this.
+   */
+  get hasKeep() {
+    if (this.kept.size) return true;
+    return this.phase === "review" && !this.base && Boolean(this.draft) && !check(this.merged()).length;
+  }
+
   /** Whether Keep may run now: the button and ⌘↵ do nothing else. */
-  get canKeep() { return this.kept.size > 0 && !this.unsaved && !this.held; }
+  get canKeep() { return this.hasKeep && !this.unsaved && !this.held; }
 
   /**
    * The message line of the review bar, `{text, color, actions}`, or null: why Keep, Discard or Save failed, then
@@ -2293,6 +2424,15 @@ export class PilotView {
     if (actions) return { text: ["▲ You have unsaved edits on this canvas.", ...(e.deletes?.lines() ?? []), "Save or undo them, then Keep works."].join(" "), color: t.foreground, actions };
     if (this.reviewNote?.text) return { text: this.reviewNote.text, color: t.muted, actions: false };
     return null;
+  }
+
+  /** The element of the bar's lines about a new canvas, `a`, as reviewBarLayout measured them. */
+  aboutLines(t, a) {
+    return v_flex().id("pilot-review-about").w_full().min_w(0).pt(8).border_t(1).border_color(t.border).gap(2)
+      .children(a.items.map((x, i) => {
+        const line = div().id(`pilot-review-about-${i}`).w_full().min_w(0).text_size(12.5).line_height(1.44).text_color(x.color).child(a.texts[i]);
+        return a.texts[i] === x.text ? line : line.tooltip(x.text);
+      }));
   }
 
   /** The element of the bar's message line `m`, as reviewBarLayout measured it. */
@@ -2321,12 +2461,12 @@ export class PilotView {
       ? div().id("pilot-review-note").min_w(0).overflow_hidden().text_ellipsis().whitespace_nowrap().tooltip(L.note.text).text_size(12.5).text_color(L.note.color).child(L.note.text)
       : null;
     const actions = h_flex().gap(10).items_center().flex_none()
-      .children(L.hideKept ? [] : [div().whitespace_nowrap().text_size(12.5).text_color(t.muted).child(L.kept)])
-      .child(div().whitespace_nowrap().text_size(12.5).text_color(problems.length ? t.blocked : t.ansi2 ?? t.done).child(L.checkText))
+      .children(L.hideKept || !L.kept ? [] : [div().whitespace_nowrap().text_size(12.5).text_color(t.muted).child(L.kept)])
+      .children(L.hideCheck ? [] : [div().whitespace_nowrap().text_size(12.5).text_color(problems.length ? t.blocked : t.ansi2 ?? t.done).child(L.checkText)])
       .child(button("pilot-keep", L.keepLabel, (_e, cx) => this.doKeep(cx), { solid: true, disabled: !this.canKeep, tooltip: this.unsaved ? "Save or undo your edits first" : undefined }))
       .child(button("pilot-discard", "Discard  esc", (_e, cx) => this.doDiscard(cx), { disabled: this.held }));
     let bar;
-    if (L.rows === 1 && !L.message) {
+    if (L.rows === 1 && !L.message && !L.about) {
       bar = h_flex().id("pilot-review-bar").gap(10).px(14).py(8).max_w(L.maxW).min_w(0).overflow_hidden().rounded(10).bg(t.popover ?? t.background).border(1).border_color(t.accent).shadow_lg().items_center()
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .child(head);
@@ -2335,7 +2475,7 @@ export class PilotView {
     } else {
       bar = v_flex().id("pilot-review-bar").gap(6).px(14).py(8).max_w(L.maxW).min_w(0).overflow_hidden().rounded(10).bg(t.popover ?? t.background).border(1).border_color(t.accent).shadow_lg()
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation());
-      if (L.message) bar.w(L.message.w);
+      if (L.message || L.about) bar.w((L.message ?? L.about).w);
       if (L.rows === 1) bar.child(h_flex().gap(10).items_center().min_w(0).child(head).children(noteEl ? [noteEl] : []).child(div().flex_1()).child(actions));
       else if (L.splitMain) {
         bar.child(head);
@@ -2345,6 +2485,7 @@ export class PilotView {
         bar.child(h_flex().gap(10).items_center().min_w(0).child(head.flex_1()).child(actions));
         if (noteEl) bar.child(noteEl);
       }
+      if (L.about) bar.child(this.aboutLines(t, L.about));
       if (L.message) bar.child(this.messageLine(t, L.message));
     }
     return h_flex().absolute().left(0).right(0).top(10).px(14).justify_center().child(bar);
@@ -2395,7 +2536,7 @@ export class PilotView {
     const all = this.kept.size === this.changes.length;
     col.child(h_flex().items_center().pb(8)
       .child(div().flex_1().text_size(13).font_weight(600).child(`${this.changes.length} change${this.changes.length === 1 ? "" : "s"}`))
-      .child(button("pilot-all", all ? "Drop all" : "Keep all", (_e, cx) => { this.kept = all ? new Set() : new Set(this.changes.map((c) => c.id)); cx.notify(); })));
+      .child(button("pilot-all", all ? "Drop all" : "Keep all", (_e, cx) => { this.keepOnly(all ? [] : this.changes.map((c) => c.id)); cx.notify(); })));
     this.changes.forEach((c, i) => {
       const on = this.kept.has(c.id);
       const mark = (c.node ? shown?.nodes.get(c.node) : shown?.wires.get(c.wire)) ?? null;
@@ -2408,8 +2549,8 @@ export class PilotView {
           .child(div().text_size(12.5).font_weight(500).child(changeTitle(c, this.base, this.draft)))
           .when(Boolean(why || save), (x) => x.child(div().text_size(12).text_color(t.muted).child(`${why}${save}`))))
         .child(h_flex().flex_none()
-          .child(button(`pilot-keep-${i}`, "Keep", (_e, cx) => { this.kept.add(c.id); cx.notify(); }, { solid: on }))
-          .child(button(`pilot-drop-${i}`, "Drop", (_e, cx) => { this.kept.delete(c.id); cx.notify(); }, { solid: !on, danger: on }))));
+          .child(button(`pilot-keep-${i}`, "Keep", (_e, cx) => { this.keepOnly([...this.kept, c.id]); cx.notify(); }, { solid: on }))
+          .child(button(`pilot-drop-${i}`, "Drop", (_e, cx) => { this.keepOnly([...this.kept].filter((id) => id !== c.id)); cx.notify(); }, { solid: !on, danger: on }))));
     });
     this.conflicts.forEach((c, i) => {
       col.child(h_flex().id(`pilot-conflict-${i}`).gap(10).py(10).items_start().border_t(1).border_color(t.border).opacity(0.65)
@@ -2444,7 +2585,7 @@ export class PilotView {
       const problems = check(merged);
       const { top } = this.reviewBarLayout(t, problems, size, merged);
       out.push(this.reviewBar(t, problems, size));
-      out.push(this.changeList(t, size, problems, top));
+      if (this.hasList) out.push(this.changeList(t, size, problems, top));
     }
     if (this.phase === "batch") out.push(this.batchDialog(t));
     if (this.phase !== "batch") out.push(this.promptBox(t, this.boxWidth(size)));

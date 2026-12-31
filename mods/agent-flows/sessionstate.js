@@ -22,9 +22,33 @@ export function entries(text) {
 
 const blocks = (e) => (Array.isArray(e?.message?.content) ? e.message.content : []);
 
+/** The whole text of the user entry that Claude Code writes when Esc stops its turn. */
+const INTERRUPT_MARK = /^\[Request interrupted by user(?: for tool use)?\]$/;
+
+/** True for Claude Code's own entry about Esc: its one text block is the mark, so a message that quotes it is not one. */
+export function interruptMark(e) {
+  const c = e?.type === "user" ? e.message?.content : null;
+  return Array.isArray(c) && c.length === 1 && c[0]?.type === "text" && INTERRUPT_MARK.test(String(c[0].text ?? ""));
+}
+
+/**
+ * The Esc that stopped the turn the transcript `list` ends with, `{id, at}`: the entry's id, and its time in ms. Null
+ * when a message, an answer or a tool call came after it, as when the end of background work starts a new turn. The
+ * entries of subagents (`isSidechain`) do not count.
+ */
+export function claudeInterrupt(list) {
+  let stop = null;
+  for (const e of list ?? []) {
+    if (e?.isSidechain) continue;
+    if (interruptMark(e)) stop = { id: String(e.uuid ?? e.timestamp ?? ""), at: Date.parse(e.timestamp) };
+    else if (typed(e) || e?.type === "assistant") stop = null;
+  }
+  return stop;
+}
+
 /** True for a message the person typed: a user entry with text, not a tool result and not a note from Claude Code. */
 export function typed(e) {
-  if (e?.type !== "user" || e.isMeta) return false;
+  if (e?.type !== "user" || e.isMeta || interruptMark(e)) return false;
   const c = e.message?.content;
   if (typeof c === "string") return c.trim() !== "";
   return Array.isArray(c) && c.some((b) => b.type === "text") && !c.some((b) => b.type === "tool_result");
@@ -50,6 +74,8 @@ export function toolWords(use) {
  * - "error": it stopped on an API error, or on a usage limit it does not wait out; `agent` is that state (see
  *   agentState in agentstate.js). An error entry in the transcript, or Herdr's error state, gives it.
  * - "stuck": it waits on the API and goes on by itself: a usage limit it waits out; `agent` is that state.
+ * - "stopped": Esc stopped its turn, and nothing came after it (see claudeInterrupt): `id` and `at` of that Esc, and
+ *   `text`, the last text before it. It comes before a "working" status and an open tool call, which can be old.
  * - "working": it works; `text` names the tool it runs now.
  * - "answered": its turn is over; `text` is its last answer and `at` the time of that answer.
  * - "idle": nothing yet.
@@ -63,6 +89,11 @@ export function sessionState(list, status = null, screen = "") {
     if (typed(e)) {
       answer = null;
       at = null;
+      waiting = false;
+    }
+    if (interruptMark(e) && !e.isSidechain) {
+      pending.clear();
+      question = null;
       waiting = false;
     }
     if (e?.type === "assistant") {
@@ -99,6 +130,8 @@ export function sessionState(list, status = null, screen = "") {
   if (status?.state === "blocked") return { state: "waits", text: String(status.msg ?? "").trim() };
   const api = agentState({ status, entries: list });
   if (api && api.kind !== "retrying") return { state: isStop(api) ? "error" : "stuck", agent: api };
+  const stop = claudeInterrupt(list);
+  if (stop) return { state: "stopped", ...stop, text: answer ?? "" };
   const running = [...pending.values()].pop();
   if (busy || running) return { state: "working", text: running ? toolWords(running) : "" };
   if (answer) return { state: "answered", text: answer, at };

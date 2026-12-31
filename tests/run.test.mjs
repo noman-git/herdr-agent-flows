@@ -1676,3 +1676,30 @@ test("a stop on an API error takes a closed reply away", () => {
   assert.equal(run.nodes.planner.state, "needs");
   assert.equal(run.nodes.planner.reply, undefined);
 });
+
+const esc = (node, stop) => ({ type: "report", node, report: null, reply: { text: "", asks: false }, stop });
+
+test("an interrupted node: its report counts first, another node works on, and Stop ends the run", () => {
+  let run = play(fresh(), [{ type: "start" }, { type: "started", node: "planner", terminal: "t1", session: "s1" }, { type: "status", node: "planner", status: "working" }]).run;
+  run = JSON.parse(JSON.stringify(run));
+  const other = Object.keys(run.nodes).find((id) => id !== "planner" && run.flow.nodes.find((d) => d.id === id).kind === "agent");
+  Object.assign(run.nodes[other], { state: "working", round: 1, terminal: "t2", seen: "working" });
+  const { run: cut, effects } = play(run, [esc("planner", "s1:e1")]);
+  const def = run.flow.nodes.find((d) => d.id === "planner");
+  assert.deepEqual(effects.map((f) => f.text), ["Full feature #14: Planner was interrupted"]);
+  assert.equal(cut.status, "needs");
+  assert.equal(cut.nodes[other].state, "working");
+  assert.deepEqual(stateOf(def, cut.nodes.planner, cut.status), { text: "● interrupted", ink: "blocked" });
+  assert.equal(play(cut, [{ type: "status", node: "planner", status: "working" }]).run.nodes.planner.state, "needs", "an old working status");
+  const both = play(cut, [esc(other, "s2:e1")]);
+  assert.equal(both.effects.length, 1);
+  const back = play(both.run, [{ type: "status", node: "planner", status: "working", resumed: true }]).run;
+  assert.equal(back.nodes.planner.state, "working");
+  assert.equal(back.nodes[other].state, "needs", "only the node that works again loses its card");
+  const stopped = play(cut, [{ type: "stop" }]).run;
+  assert.equal(stateOf(def, stopped.nodes.planner, stopped.status).text, "■ stopped");
+  assert.equal(stateOf(def, stopped.nodes.planner, stopped.status).ink, "muted");
+  const done = play(cut, [{ type: "report", node: "planner", report: { plan: ".plans/burst-limits.md" } }]);
+  assert.equal(done.run.nodes.planner.state, "done", "a report after the Esc still counts");
+  assert.equal(done.run.nodes.planner.reply, undefined);
+});

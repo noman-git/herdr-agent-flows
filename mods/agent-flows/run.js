@@ -208,6 +208,12 @@ const wakeOf = (node, now) => ({ at: now, turn: node.turn ?? null });
  */
 export const replyClosed = (node) => node?.state === "working" && Boolean(node.reply?.closed);
 
+/** When the reply card of `reply` opened, from its id (see "report"). */
+export const replyAt = (reply) => Number(String(reply?.id ?? "").split(":")[1]) || 0;
+
+/** Whether a node waits for you since Esc stopped its agent's turn, with its card open. */
+export const interrupted = (node) => node?.state === "needs" && Boolean(node.reply?.interrupted);
+
 /** Why a start did not go on, `{operation, reason}`: "writing its brief: no answer in 60 s". */
 const startReason = ({ operation, reason }) => `${operation}: ${reason}`;
 
@@ -778,6 +784,7 @@ export function apply(prev, event, now = Date.now()) {
       break;
     case "told":
       told(run, title, event.text, now);
+      node.toldAt = now;
       if (node.reply || node.bg) Object.assign(node, { state: "working", problem: "", wake: wakeOf(node, now) });
       delete node.reply;
       delete node.bg;
@@ -791,7 +798,7 @@ export function apply(prev, event, now = Date.now()) {
     case "background": {
       if (def.kind !== "agent" || node.state !== "working" || !node.bg) return { run: prev, effects: [] };
       if (event.count > 0) {
-        node.bg = { count: event.count, label: event.label ?? "" };
+        node.bg = { ...node.bg, count: event.count, label: event.label ?? "" };
         break;
       }
       delete node.bg;
@@ -897,6 +904,7 @@ export function apply(prev, event, now = Date.now()) {
       const agent = "agent" in event ? event.agent ?? null : event.status === "error" ? { kind: "error", text: "API error", error: "" } : event.status === "working" ? null : undefined;
       if (agent !== undefined) stuck(run, event.node, agent, fx, now);
       if (isStop(node.agent)) break;
+      if (event.status === "working" && node.reply?.interrupted && !event.resumed) break;
       if (event.status === "working") {
         if (event.input) node.wake = { at: now, turn: node.turn ?? 0 };
         node.asks = false;
@@ -919,9 +927,12 @@ export function apply(prev, event, now = Date.now()) {
         if (event.turn == null || event.turn === node.reply.turn) break;
         if (node.reply.turn == null || event.turn < node.reply.turn) node.reply.turn = event.turn;
         else {
-          delete node.reply;
+          if (node.reply.interrupted) node.reply.turn = event.turn;
+          else delete node.reply;
           fx.push({ kind: "read-report", node: event.node, path: abs(run, pathsOf(run, event.node, node.round).report) });
         }
+      } else if ((event.status === "done" || event.status === "idle") && node.state === "needs" && interrupted(node) && turned) {
+        fx.push({ kind: "read-report", node: event.node, path: abs(run, pathsOf(run, event.node, node.round).report) });
       } else if ((event.status === "done" || event.status === "idle") && node.state === "needs" && (node.reply || node.unstarted) && turned) {
         delete node.reply;
         delete node.unstarted;
@@ -965,15 +976,24 @@ export function apply(prev, event, now = Date.now()) {
         break;
       }
       if (node.state !== "working" && node.state !== "needs") break;
+      // The Esc of this card, open or closed, read again, as when Herdr's idle comes after it. Only new entries in the
+      // transcript (a status with `resumed`), a new Esc or a report change such a card.
+      if (node.reply?.interrupted && !event.stop && !event.ended && !event.report && !event.problem) return { run: prev, effects: [] };
       delete node.wake;
       const res = event.problem ? { problem: event.problem } : event.report ? fireReport(event.report, sendsOf(run, event.node)) : null;
+      // An Esc that comes after the card was closed, or after another message, gives a card of its own.
+      if (!res && event.stop && replyClosed(node)) delete node.reply;
+      if (!res && !event.ended && interrupted(node)) {
+        delete node.reply;
+        Object.assign(node, { state: "working", problem: "" });
+      }
       if (!res && replyClosed(node)) {
         // Its terminal is gone, as after a Herdr restart: the close holds, and Chat opens its session again.
         if (!event.ended) break;
         forgetTerminal(node);
         log(run, now, `${title}'s terminal ended with no report; its reply card stays closed`);
       } else if (!res) {
-        const bg = !event.ended && !event.reply?.asks && event.background?.count > 0 ? event.background : null;
+        const bg = !event.ended && (event.stop || !event.reply?.asks) && event.background?.count > 0 ? event.background : null;
         delete node.bg;
         if (node.state === "working" && event.ended && event.killed && node.revived !== node.round) {
           node.revived = node.round + 1;
@@ -984,13 +1004,19 @@ export function apply(prev, event, now = Date.now()) {
           fx.push({ kind: "notify", level: "warning", sound: "blocked", text: `${run.name} #${run.number}: ${title}'s terminal ended with no report.`, run: run.id, node: event.node });
           log(run, now, `${title}'s terminal ended with no report`);
         } else if (node.state === "working" && bg) {
-          node.bg = { count: bg.count, label: bg.label ?? "" };
-          log(run, now, `${title} ended its turn with no report while its background work runs`);
+          node.bg = { count: bg.count, label: bg.label ?? "", ...(event.stop ? { stop: event.stop } : {}) };
+          log(run, now, event.stop ? `${title} was interrupted while its background work runs` : `${title} ended its turn with no report while its background work runs`);
         } else if (node.state === "working") {
           const text = String(event.reply?.text ?? "").trim();
-          Object.assign(node, { state: "needs", problem: `${title} waits for your reply`, reply: { id: `${node.round}:${now}:${node.turn ?? ""}`, text, asks: Boolean(event.reply?.asks) } });
-          fx.push({ kind: "notify", level: "warning", sound: "blocked", text: `${run.name} #${run.number}: ${title} waits for your reply`, body: firstLine(text, 160), run: run.id, node: event.node });
-          log(run, now, `${title} ended its turn with no report and waits for your reply`);
+          if (event.stop) Object.assign(node, { interrupted: event.stop, agent: null });
+          const what = event.stop ? "was interrupted" : "waits for your reply";
+          Object.assign(node, { state: "needs", asks: false, ask: null, problem: `${title} ${what}`, reply: { id: `${node.round}:${now}:${node.turn ?? ""}`, text, asks: Boolean(event.reply?.asks), ...(event.stop ? { interrupted: true } : {}) } });
+          fx.push({ kind: "notify", level: "warning", sound: "blocked", text: `${run.name} #${run.number}: ${title} ${what}`, body: firstLine(text, 160), run: run.id, node: event.node });
+          log(run, now, event.stop ? `${title} was interrupted before it wrote its report` : `${title} ended its turn with no report and waits for your reply`);
+        } else if (event.stop && node.reply) {
+          // Herdr's status can be faster than the transcript: the card of this turn's end becomes the card of its Esc.
+          node.interrupted = event.stop;
+          Object.assign(node, { problem: `${title} was interrupted`, reply: { ...node.reply, interrupted: true } });
         }
       } else if (res.problem) {
         Object.assign(node, { state: "needs", problem: `${title}: ${res.problem}` });
@@ -1186,6 +1212,7 @@ export function stateOf(def, n, status = "running") {
   if (n.state === "working" && n.bg) return { text: `◐ in background${round}`, ink: "working" };
   if (n.state === "working") return { text: `◐ working${round}`, ink: "working" };
   if (n.state === "done") return { text: `✓ done${round}`, ink: "done" };
+  if (interrupted(n)) return { text: `● interrupted${round}`, ink: "blocked" };
   if (n.state === "needs" && n.reply) return { text: `● waits for your reply${round}`, ink: "blocked" };
   if (n.state === "needs") return { text: `✕ needs you${round}`, ink: "blocked" };
   if (n.state === "failed") return { text: "✕ failed", ink: "blocked" };

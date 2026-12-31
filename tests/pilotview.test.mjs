@@ -11,6 +11,7 @@ import { cutLines } from "../mods/agent-flows/ui.js";
 import { parse, serialize } from "../mods/agent-flows/flow.js";
 import { parseStatus, pilotPaths } from "../mods/agent-flows/pilot.js";
 import { steppedClock } from "./support/canvasview.mjs";
+import { LABELS, blankDraft, draftWorld, largeDraft } from "./support/newdraft.mjs";
 
 const flow = parse(JSON.stringify({
   version: 2, name: "Shop API", folder: "/w/acme-api",
@@ -3399,5 +3400,107 @@ test("a Keep whose file changed at the write makes no space and deletes no run",
   assert.equal(files.get(file), theirs);
   assert.deepEqual(events.filter(([c]) => ["space.new", "route", "tab.close"].includes(c)), []);
   assert.match(view.error, /The canvas changed since this review opened/);
+  reset();
+});
+
+// ---- a new canvas with no kept change --------------------------------------------------------------------------------
+
+const callOf = (e, key) => e.calls.find((c) => c[0] === key)?.slice(1);
+
+test("the review of a new canvas with only Requests says what it is at each width, with no count, no Drop all and no list", async () => {
+  const wanted = { 1: "New blank canvas", 2: "New canvas with 2 Requests", 3: "New canvas with 3 Requests" };
+  for (const [n, words] of Object.entries(wanted)) {
+    const w = await draftWorld(blankDraft(Number(n)), { leftOut: "Agent nodes: you named no job." });
+    for (const width of [1400, 800, 460, 364]) {
+      w.ed.size = { width, height: 800 };
+      const where = `${n} at ${width}`;
+      assert.deepEqual(w.about(), [words, "Left out: Agent nodes: you named no job."], where);
+      assert.deepEqual(w.says().filter((x) => LABELS.test(x)), [], where);
+      assert.equal(w.says().includes("check passes"), width > 364, `${where}: the check is left out where it would be cut`);
+      assert.equal(w.piece("pilot-changes"), null, where);
+      assert.ok(callOf(w.piece("pilot-review-bar"), "w")[0] <= width - 28, `${where}: the bar stays on the canvas`);
+    }
+  }
+  reset();
+});
+
+test("a new canvas with no change that fails the check shows its problems with no count, and neither the button nor ⌘↵ writes it", async () => {
+  for (const [draft, problem] of [[blankDraft(0), /^▲ The canvas has no Request node\.$/], [blankDraft(1, { bad: true }), /^▲ "Bad Id" is not a node id/]]) {
+    const w = await draftWorld(draft);
+    for (const width of [1400, 364]) {
+      w.ed.size = { width, height: 800 };
+      assert.match(w.about()[0], problem);
+      assert.ok(!w.about().some((x) => /^New /.test(x)));
+      assert.deepEqual(w.says().filter((x) => LABELS.test(x)), []);
+      assert.equal(w.says().includes("1 problem"), width > 364);
+    }
+    assert.equal(await w.click("pilot-keep"), false, "Save canvas is off");
+    await w.key();
+    assert.deepEqual(w.made(), []);
+    assert.equal(w.v.phase, "review");
+  }
+  reset();
+});
+
+test("after Drop all on a new canvas the bar says what Save canvas saves, and Keep all brings the changes back", async () => {
+  for (const [n, words] of [[1, "Nothing is kept. Save canvas saves only the Request."], [2, "Nothing is kept. Save canvas saves only the 2 Requests."]]) {
+    const w = await draftWorld(largeDraft(n));
+    assert.equal(w.piece("pilot-review-about"), null, "no line while a change is kept");
+    const top = callOf(w.piece("pilot-changes"), "top")[0];
+    await w.click("pilot-all");
+    for (const width of [1400, 364]) {
+      w.ed.size = { width, height: 800 };
+      assert.deepEqual(w.about(), [words]);
+      assert.ok(w.says().includes("2 changes") && w.says().includes("Keep all"), "the list stays");
+    }
+    w.ed.size = { width: 1400, height: 800 };
+    assert.ok(callOf(w.piece("pilot-changes"), "top")[0] >= top + 33, "the list is under the line");
+    await w.click("pilot-all");
+    assert.deepEqual([w.v.kept.size, w.v.merged().nodes.length, w.v.merged().wires.length], [2, n + 2, 2]);
+    assert.equal(w.piece("pilot-review-about"), null);
+    await w.click("pilot-all");
+    assert.equal(await w.click("pilot-keep"), true);
+    assert.deepEqual(w.made(), ["acme-docs.json"]);
+    assert.deepEqual(w.disk("acme-docs.json").nodes.map((x) => x.id), largeDraft(n).nodes.filter((x) => x.kind === "request").map((x) => x.id));
+    assert.deepEqual(w.disk("acme-docs.json").wires, []);
+  }
+  reset();
+});
+
+test("a long Left out note takes 3 lines of the bar with its full text in a tooltip, and an error of Save canvas shows under it", async () => {
+  const long = "Agent nodes: the acme-docs repo has no files yet. ".repeat(11).trim();
+  const w = await draftWorld(blankDraft(1), { leftOut: long, size: { width: 460, height: 800 } });
+  const line = w.piece("pilot-review-about-1");
+  assert.match(w.texts(line)[0], /…$/);
+  assert.deepEqual(callOf(line, "tooltip"), [`Left out: ${long}`]);
+  const L = w.v.reviewBarLayout(theme, []);
+  assert.equal(L.about.h, 6 + 9 + 4 * 18 + 2);
+  w.files.set("/d/workflows/acme-docs.json", serialize({ ...flow, name: "Someone's docs" }));
+  const theirs = w.files.get("/d/workflows/acme-docs.json");
+  await w.click("pilot-keep");
+  assert.equal(w.files.get("/d/workflows/acme-docs.json"), theirs, "a file of the same name stays");
+  assert.match(w.texts(w.piece("pilot-review-message"))[0], /^▲ You have a workflow file called acme-docs\.json/);
+  assert.equal(w.about()[0], "New blank canvas");
+  assert.equal(w.v.reviewBarLayout(theme, []).top, L.top + w.v.reviewBarLayout(theme, []).message.h);
+  reset();
+});
+
+test("a blank draft of a batch opens on the canvas and goes back, and ⌘↵ in the list makes only the ticked canvases", async () => {
+  const w = await draftWorld(blankDraft(1)), { v, ed, files, cx } = w;
+  const at = pilotPaths("/d", "home").drafts;
+  for (const s of ["acme-one", "acme-two"]) files.set(`${at}/${s}.json`, serialize({ ...blankDraft(1), name: s, folder: `/w/${s}` }));
+  await v.loadBatch(["acme-one", "acme-two"]);
+  assert.deepEqual(v.batch.map((i) => [i.slug, i.keep, i.issue]), [["acme-one", true, ""], ["acme-two", true, ""]]);
+  v.preview(v.batch[0]);
+  await w.key();
+  assert.deepEqual([w.made(), v.phase], [[], "batch-view"], "⌘↵ on the open draft makes nothing");
+  assert.ok(walk(ed.render(theme, { focus() {}, is_focused: () => false }, null)).some((e) => e.$id === "batch-back"));
+  await w.click("batch-back");
+  assert.equal(v.phase, "batch");
+  v.batch[1].keep = false;
+  ed.key({ keystroke: "cmd-enter" }, cx);
+  await cx.last;
+  assert.deepEqual(w.made(), ["acme-one.json"]);
+  assert.deepEqual(w.disk("acme-one.json").nodes.map((n) => n.id), ["request-1"]);
   reset();
 });
