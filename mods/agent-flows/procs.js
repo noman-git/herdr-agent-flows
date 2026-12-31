@@ -3,10 +3,13 @@
 // parent left (ppid 1) belongs to a terminal while it is on that terminal's tty and started after the terminal's own
 // process, as `nohup … &` leaves it. Orphans are the person's other processes with ppid 1 whose folder (one lsof for
 // all of them) is in a worktree run's worktree and whose tty no terminal uses now.
+// On Linux the person's `systemd --user` takes such a process in place of pid 1 (adoptersOf), /proc gives the folders,
+// and ps's RSS is the memory.
 
 import { exec, focused, hc, terminals } from "herdr";
 import { chatName, inChat } from "./chat.js";
 import { titleOf } from "./templates.js";
+import { isLinux } from "./platform.js";
 import { plain } from "./queue.js";
 import { addressOf } from "./run.js";
 
@@ -14,6 +17,11 @@ export const PS_ARGS = ["-axo", "pid=,ppid=,pgid=,uid=,tty=,rss=,lstart=,command
 
 /** Programs of macOS and of apps: never a run's orphan, and not worth an lsof. */
 const SYSTEM = /\.app\/Contents\/|^\/System\/|^\/usr\/libexec\/|^\/usr\/sbin\/|^\/sbin\/|\/Library\//;
+/**
+ * The same for Linux: the desktop's own programs, apps outside /usr/bin, and Herdr with the core that holds every
+ * terminal, whose folder can be a worktree when it was started from there.
+ */
+const SYSTEM_LINUX = /^\/(?:opt|snap|sbin|usr\/(?:lib|libexec|sbin|share))\/|^\(sd-pam\)|^(?:\S*\/)?(?:hc|herdr-core|herdr-app)(?:\s|$)/;
 const MONTHS = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 };
 const LINE = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\d+)\s+\w{3}\s+(\w{3})\s+(\d+)\s+(\d+):(\d+):(\d+)\s+(\d{4})\s+(.*)$/;
 
@@ -54,8 +62,9 @@ export function parseTop(text) {
   return out;
 }
 
-/** Every process's memory from one top, by pid; empty when top fails. */
+/** Every process's memory from one top, by pid; empty when top fails, and on Linux, where ps's RSS serves. */
 export async function readMem() {
+  if (isLinux()) return new Map();
   const r = await exec("/usr/bin/top", TOP_ARGS, { timeout: 15000 }).catch(() => null);
   return r?.code === 0 ? parseTop(r.stdout) : new Map();
 }
@@ -71,17 +80,26 @@ export function parseCwds(text) {
   return out;
 }
 
-/** Whether a process holds a real tty: ps shows "??" for none. */
-const hasTty = (p) => Boolean(p.tty) && p.tty !== "??" && p.tty !== "-";
+/** Whether a process holds a real tty: ps shows "??" for none, and "?" on Linux. */
+const hasTty = (p) => Boolean(p.tty) && !["?", "??", "-"].includes(p.tty);
+
+/**
+ * The pids that take a process whose parent ended: pid 1, and on Linux each `systemd --user`, which asks for them as a
+ * subreaper.
+ */
+export function adoptersOf(procs) {
+  return new Set([1, ...procs.filter((p) => p.ppid === 1 && /^(?:\S*\/)?systemd\s(?:.*\s)?--user(?:\s|$)/.test(p.command)).map((p) => p.pid)]);
+}
 
 /**
  * The tree under process `root`, the root first, each with its `depth`: its children and their children, and each
- * process with ppid 1 on the root's tty that started after the root, with its own tree. Never a process above the root,
- * never pid 1, and nothing when the root is not in `procs`.
+ * process that an adopter (adoptersOf) took, on the root's tty, that started after the root, with its own tree. Never a
+ * process above the root, never an adopter, and nothing when the root is not in `procs`.
  */
 export function treeOf(procs, root) {
   const top = procs.find((p) => p.pid === root);
-  if (!top || root <= 1) return [];
+  const adopters = adoptersOf(procs);
+  if (!top || root <= 1 || adopters.has(root)) return [];
   const children = new Map();
   for (const p of procs) if (p.pid > 1) children.set(p.ppid, [...(children.get(p.ppid) ?? []), p]);
   const out = [], seen = new Set();
@@ -92,7 +110,7 @@ export function treeOf(procs, root) {
     for (const c of children.get(p.pid) ?? []) walk(c, depth + 1);
   };
   walk(top, 0);
-  if (hasTty(top)) for (const p of procs) if (p.ppid === 1 && p.pid > 1 && p.tty === top.tty && p.start >= top.start) walk(p, 1);
+  if (hasTty(top)) for (const p of procs) if (adopters.has(p.ppid) && !adopters.has(p.pid) && p.tty === top.tty && p.start >= top.start) walk(p, 1);
   return out;
 }
 
@@ -170,8 +188,19 @@ async function uid() {
 const real = (path) => String(path ?? "").replace(/^\/private(?=\/)/, "").replace(/\/+$/, "");
 const inside = (path, folder) => Boolean(folder) && (path === folder || path.startsWith(`${folder}/`));
 
+/** Prints the folder of each pid in the form of lsof, from /proc, as Linux may have no lsof. */
+const PROC_CWDS = 'for p; do d=$(/usr/bin/readlink "/proc/$p/cwd" 2>/dev/null) && printf "p%s\\nn%s\\n" "$p" "${d% (deleted)}"; done; true';
+
+/** The folder of each of `pids`, by pid; a process that ended has none. */
+async function readCwds(pids) {
+  const r = isLinux()
+    ? await exec("/bin/sh", ["-c", PROC_CWDS, "sh", ...pids.map(String)], { timeout: 15000 })
+    : await exec("/usr/sbin/lsof", ["-a", "-d", "cwd", "-Fpn", "-p", pids.join(",")], { timeout: 15000 });
+  return parseCwds(r.stdout);
+}
+
 /**
- * The person's processes with ppid 1 whose folder is in the worktree of one of `runs` (worktree runs only), with
+ * The person's processes that an adopter took (ppid 1, or `systemd --user` on Linux) whose folder is in the worktree of one of `runs` (worktree runs only), with
  * their trees, by run id. A process on a tty that another process with a living parent uses, started before it, is a
  * terminal's, not an orphan. `taken` holds the pids of the terminals' trees.
  */
@@ -179,11 +208,11 @@ export async function findOrphans(procs, runs, taken = new Set()) {
   const me = await uid();
   const folders = runs.filter((r) => r.where !== "folder" && r.worktree).map((r) => ({ id: r.id, folder: real(r.worktree) }));
   if (me === null || !folders.length) return new Map();
-  const held = (p) => hasTty(p) && procs.some((q) => q.ppid !== 1 && q.tty === p.tty && q.start <= p.start);
-  const candidates = procs.filter((p) => p.ppid === 1 && p.pid > 1 && p.uid === me && !taken.has(p.pid) && !SYSTEM.test(p.command) && !held(p));
+  const adopters = adoptersOf(procs), system = isLinux() ? SYSTEM_LINUX : SYSTEM;
+  const held = (p) => hasTty(p) && procs.some((q) => !adopters.has(q.ppid) && q.tty === p.tty && q.start <= p.start);
+  const candidates = procs.filter((p) => adopters.has(p.ppid) && !adopters.has(p.pid) && p.uid === me && !taken.has(p.pid) && !system.test(p.command) && !held(p));
   if (!candidates.length) return new Map();
-  const r = await exec("/usr/sbin/lsof", ["-a", "-d", "cwd", "-Fpn", "-p", candidates.map((p) => p.pid).join(",")], { timeout: 15000 });
-  const cwds = parseCwds(r.stdout);
+  const cwds = await readCwds(candidates.map((p) => p.pid));
   const out = new Map();
   for (const p of candidates) {
     const cwd = cwds.has(p.pid) ? real(cwds.get(p.pid)) : null;

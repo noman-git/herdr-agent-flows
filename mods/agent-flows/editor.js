@@ -16,6 +16,7 @@ import { FRAME, History, NODE_H, WIDTH, addNode, along, blank, connect, curve, d
 import { listDir, readText, remove, writeOver, writeText } from "./files.js";
 import { GONE, plain } from "./queue.js";
 import { canvasTab, slugOf, spaceDir } from "./library.js";
+import { chordOf } from "./platform.js";
 import { RUNTIMES, adapterOf, badgeOf, runtimeOf } from "./runtimes.js";
 import { TEMPLATES, outputsOf, titleOf } from "./templates.js";
 import { PilotView } from "./pilotview.js";
@@ -1354,7 +1355,7 @@ export class Editor {
   }
 
   key(e, cx) {
-    const k = e.keystroke;
+    const k = chordOf(e.keystroke);
     if (this.conflict.open) {
       if (k === "escape" || k === "enter") this.conflict.no();
       cx.stop_propagation();
