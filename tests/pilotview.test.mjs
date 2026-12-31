@@ -248,7 +248,7 @@ test("a terminal that waits for a permission shows Waits for you with what Herdr
 });
 
 /** A pilot view whose clipboard holds an image, its session's sends in `sent`; `failSend` makes a send fail. */
-function pasteView({ failSend = false, clipboard = 0 } = {}) {
+function pasteView({ failSend = false, clipboard = 0, kit } = {}) {
   const { editor } = setup([]);
   const sent = [];
   const paths = pilotPaths("/d", "shop");
@@ -261,7 +261,7 @@ function pasteView({ failSend = false, clipboard = 0 } = {}) {
     if (bin === "/bin/sh") return { code: clipboard, stdout: clipboard ? "" : "  pixelWidth: 654\n  pixelHeight: 250\n", stderr: "" };
     return { code: 0, stdout: "", stderr: "" };
   };
-  const v = Object.assign(new PilotView({ editor, session: () => session }), { turn: 0 });
+  const v = Object.assign(new PilotView({ editor, session: () => session, kit }), { turn: 0 });
   return { v, sent, paths, editor };
 }
 const settle = () => new Promise((r) => setTimeout(r, 5));
@@ -3502,5 +3502,90 @@ test("a blank draft of a batch opens on the canvas and goes back, and ⌘↵ in 
   await cx.last;
   assert.deepEqual(w.made(), ["acme-one.json"]);
   assert.deepEqual(w.disk("acme-one.json").nodes.map((n) => n.id), ["request-1"]);
+  reset();
+});
+
+for (const multiLine of [true, false]) {
+  test(`a released prompt box of ${multiLine ? "several lines" : "one line"} stops no draw, shows its hint and sends nothing, then gets its text back`, async () => {
+    const { InputState } = await import("gpui-base");
+    const { v, sent } = pasteView(multiLine ? {} : { kit: { InputState } }), kind = multiLine ? "textarea" : "input";
+    const old = v.input, full = () => v.boxFull({ dot: false });
+    assert.deepEqual([old.kind, v.multiLine, full()], [kind, multiLine, false]);
+    old.set_value("Fix the limits");
+    old.handlers.change(null, cx);
+    assert.equal(full(), true, "a box with text shows in full");
+    v.images = [{ path: "/d/a.png", w: 10, h: 10, name: "a" }];
+    assert.ok(ids(v.promptBox(theme, 560)).includes("pilot-send"));
+    v.typing = true;
+    old.release();
+    const box = v.promptBox(theme, 560);
+    assert.ok(texts(box).includes("Ask the pilot · / for commands"));
+    assert.equal(ids(box).includes("pilot-send"), false, "no Send, also with an image");
+    assert.equal(v.rows(560), 1);
+    v.send(cx);
+    await settle();
+    assert.deepEqual([sent, v.images.length], [[], 1]);
+    v.typing = false;
+    v.images = [];
+    assert.equal(full(), false, "a released box counts as empty");
+    v.typing = true;
+    assert.equal(v.mend(), true);
+    assert.deepEqual([v.input === old, v.input.kind, v.multiLine, v.input.value(), v.typing, v.mend()], [false, kind, multiLine, "Fix the limits", false, false]);
+    assert.ok(walk(v.promptBox(theme, 560)).some((e) => e.kind === kind && e.args[0] === v.input));
+    v.input.handlers.focus();
+    old.handlers.blur();
+    assert.equal(v.typing, true, "the old field changes nothing");
+    v.input.set_value("Fix the limits now");
+    v.input.handlers.change(null, cx);
+    v.input.release();
+    v.mend();
+    assert.equal(v.input.value(), "Fix the limits now", "the new field keeps its next edit");
+    if (multiLine) v.input.set_value("Fix the limits now\n");
+    v.input.handlers.submit({ shift: false, secondary: false }, cx);
+    await settle();
+    assert.deepEqual([sent, v.input.value()], [["Fix the limits now"], ""]);
+  });
+}
+
+test("Enter and Ctrl+J in a prompt box that Herdr releases then send nothing and give no error", async () => {
+  const { dropNewline } = await import("../mods/agent-flows/pilotview.js");
+  const { InputState, TextareaState } = await import("gpui-base");
+  const { findId } = await import("gpui-kit");
+  for (const State of [InputState, TextareaState]) {
+    const st = State.new({}), { selected_range } = st;
+    st.set_value("one\n");
+    st.selected_range = () => { st.release(); return selected_range(); };
+    assert.equal(dropNewline(st), false, "released between the read of the text and of the cursor");
+  }
+  const { v, sent } = pasteView();
+  const field = findId(v.promptBox(theme, 560), "pilot-field"), old = v.input;
+  let draws = 0;
+  old.set_value("one\n");
+  old.release();
+  old.handlers.submit({ shift: false, secondary: false }, cx);
+  field.handlers.on_action(null, { notify() { draws += 1; } });
+  await settle();
+  assert.deepEqual([sent, draws], [[], 0]);
+  v.mend();
+  field.handlers.on_action(null, cx);
+  assert.equal(v.input.value(), "\n", "Ctrl+J works in the new field");
+  const odd = InputState.new({});
+  odd.selected_range = () => { throw new TypeError("another error"); };
+  assert.throws(() => dropNewline(odd), /another error/);
+});
+
+test("a released workflow name in the review stops no draw: the bar shows the name as text, Keep uses it, and the field comes back", async () => {
+  const w = await draftWorld(largeDraft()), old = w.v.name;
+  assert.ok(walk(w.piece("pilot-review-bar")).some((e) => e.kind === "input" && e.args[0] === old));
+  old.release();
+  assert.ok(w.texts(w.piece("pilot-review-bar")).includes("Acme Docs"));
+  assert.equal(w.v.merged().name, "Acme Docs");
+  assert.equal(w.ed.tendFields(), true);
+  assert.deepEqual([w.v.name === old, w.v.name.value()], [false, "Acme Docs"]);
+  w.v.name.set_value("Acme Guides");
+  w.v.name.handlers.change(null, w.cx);
+  w.v.name.release();
+  w.ed.tendFields();
+  assert.equal(w.v.name.value(), "Acme Guides", "a name you typed stays");
   reset();
 });

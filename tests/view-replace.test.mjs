@@ -6,7 +6,9 @@ import assert from "node:assert/strict";
 import { callsOf, host, reset } from "herdr";
 import * as older from "../mods/agent-flows/main.js";
 import { fakeFiles } from "./support/fs.mjs";
-import { DATA, canvas, openView, steppedClock } from "./support/canvasview.mjs";
+import { states } from "gpui-base";
+import { walk } from "gpui-kit";
+import { DATA, canvas, openView, runOf, steppedClock } from "./support/canvasview.mjs";
 
 const PILOT = `${DATA}/pilot/api`;
 
@@ -58,4 +60,38 @@ test("a newer build starts its loops: the older build's view passes no more, sta
   assert.ok(b.passes >= bPasses + 14, "the newer build's view goes on");
   assert.equal(b.started("runLoop"), 1);
   assert.deepEqual(older.runnerNow().problems, []);
+});
+
+test("a canvas keeps its reply field when the tab in front closes after a reload, though that tab's call woke the canvas's pass", async () => {
+  reset();
+  const clock = steppedClock(), run = JSON.parse(runOf(14));
+  Object.assign(run, { status: "needs" });
+  Object.assign(run.nodes.builder, { state: "needs", reply: { id: "1:1:1", text: "Is 100 requests per minute right?", asks: true } });
+  fakeFiles({ [`${DATA}/workflows/api.json`]: JSON.stringify(canvas), [`${DATA}/requests/.keep`]: "", [`${DATA}/runs/14.json`]: JSON.stringify(run) });
+  const build = await import("../mods/agent-flows/main.js?build=owner");
+
+  states.running = "back";
+  const back = start(build, clock);
+  states.running = "front";
+  const front = start(build, clock);
+  await clock.advance(4000);
+  const field = back.view.editor.replies.get("14/builder");
+  assert.ok(field && front.view.editor.replies.get("14/builder"), "each canvas has its reply field");
+
+  states.running = "front";
+  await front.view.close();
+  clock.close("front");
+  assert.equal(back.view.editor.replies.get("14/builder").released, false, "the field of the canvas that stays is its own");
+  states.running = "back";
+  back.view.editor.openFlows = new Set(["request"]);
+  const drawn = walk(back.view.render(back.cx));
+  assert.ok(drawn.some((e) => e.kind === "input" && e.args[0] === field), "the card still shows the same field");
+
+  field.release();
+  states.running = "front";
+  assert.doesNotThrow(() => back.view.render(back.cx), "a field that Herdr released stops no draw");
+  await clock.advance(2000);
+  const next = back.view.editor.replies.get("14/builder");
+  assert.deepEqual([next === field, next.released, next.owner], [false, false, "back"], "the view makes the field again as its own");
+  states.running = undefined;
 });

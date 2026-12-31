@@ -636,6 +636,104 @@ test("with two reply fields, a focus on the second before the blur of the first 
   reset();
 });
 
+test("a reply field that Herdr released stops no draw: its card shows the hint, and the other card keeps its draft", async () => {
+  reset();
+  const { ed, cx, routed, keys, a, b } = typingEditor();
+  b.set_value("Looks good.");
+  a.handlers.focus();
+  a.release();
+  const cards = () => { const all = walk(ed.render(t, keys, null)); return ["reply-14-builder", "reply-15-builder"].map((id) => all.find((e) => e.$id === id)); };
+  const [card, other] = cards();
+  assert.ok(texts(card).includes("Reply to Builder"), "the hint is in the field's place");
+  assert.ok(walk(other).some((e) => e.kind === "input" && e.args[0] === b), "the other card has its field");
+  walk(card).find((e) => e.$id === "reply-send-14-builder").handlers.on_mouse_down({}, cx);
+  await new Promise((ok) => setImmediate(ok));
+  assert.deepEqual(routed, [], "Send does nothing");
+
+  assert.equal(ed.syncReplies(), true, "the next look at the fields makes a new one");
+  const next = ed.replies.get("14/builder");
+  assert.deepEqual([next === a, next.released, ed.replies.get("15/builder") === b, b.value()], [false, false, true, "Looks good."], "only the released field is new");
+  assert.deepEqual([ed.typed.size, ed.typing()], [0, false], "the released field does not keep the canvas keys off");
+  assert.ok(walk(cards()[0]).some((e) => e.kind === "input" && e.args[0] === next));
+  next.handlers.focus();
+  assert.equal(ed.typing(), true);
+  assert.equal(ed.syncReplies(), false);
+  reset();
+});
+
+/** Types `text` in reply field `st`, as Herdr reports it. */
+const typeIn = (st, text) => { st.set_value(text); st.handlers.change?.(null, { notify() {} }); };
+
+test("a released reply field gets its text back for the same message, and not for a newer one, after a dismissal or after the card went", async () => {
+  reset();
+  const { ed, cx, routed, a } = typingEditor(), at = () => ed.replies.get("14/builder");
+  const node = ed.runs().find((r) => r.id === "14").nodes.builder;
+  typeIn(a, "UTC, please.");
+  a.release();
+  assert.doesNotThrow(() => a.handlers.change(null, cx), "a change between the release and the repair");
+  ed.syncReplies();
+  assert.equal(at().value(), "UTC, please.");
+  a.handlers.submit({}, cx);
+  await new Promise((ok) => setImmediate(ok));
+  assert.deepEqual(routed, [], "the released field sends nothing");
+
+  node.reply = { ...node.reply, id: "14:2:2", text: "Another question?" };
+  at().release();
+  ed.syncReplies();
+  assert.equal(at().value(), "", "a newer message starts with no text");
+
+  typeIn(at(), "Not this one.");
+  ed.dismissReply("14", "builder", "14:2:2", cx);
+  await new Promise((ok) => setImmediate(ok));
+  at().release();
+  ed.syncReplies();
+  assert.equal(at().value(), "", "a dismissal drops the text");
+
+  typeIn(at(), "Gone with its card.");
+  const { reply } = node;
+  Object.assign(node, { state: "working" });
+  delete node.reply;
+  ed.syncReplies();
+  assert.equal(ed.replies.has("14/builder"), false);
+  Object.assign(node, { state: "needs", reply });
+  ed.syncReplies();
+  assert.equal(at().value(), "");
+  typeIn(at(), "x");
+  ed.release();
+  assert.deepEqual([ed.replies.size, ed.drafts.size, ed.replyTo.size], [0, 0, 0]);
+  reset();
+});
+
+test("Send empties the reply field that shows when the answer comes, and leaves text you typed since", async () => {
+  reset();
+  const { ed, cx, a } = typingEditor(), at = () => ed.replies.get("14/builder"), node = ed.runs().find((r) => r.id === "14").nodes.builder;
+  const answers = [];
+  ed.act = () => new Promise((ok) => answers.push(ok));
+  const answer = async () => { answers.shift()(); await new Promise((ok) => setImmediate(ok)); };
+  typeIn(a, "First.");
+  a.handlers.submit({}, cx);
+  a.release();
+  ed.syncReplies();
+  assert.equal(at().value(), "First.", "until the answer comes, the text stays");
+  await answer();
+  assert.equal(at().value(), "", "the new field is emptied");
+  at().release();
+  ed.syncReplies();
+  assert.equal(at().value(), "", "a sent text does not come back");
+
+  typeIn(at(), "Second.");
+  at().handlers.submit({}, cx);
+  typeIn(at(), "Third.");
+  await answer();
+  assert.equal(at().value(), "Third.");
+  at().handlers.submit({}, cx);
+  node.reply = { ...node.reply, id: "14:3:3" };
+  ed.syncReplies();
+  await answer();
+  assert.equal(at().value(), "Third.", "an answer for an older message changes nothing");
+  reset();
+});
+
 test("a focused reply field that is released when its card goes does not keep the canvas keys off", () => {
   reset();
   const asks = replyRun(14, "builder", REPLY_ASKS, true);
@@ -3343,5 +3441,121 @@ test("Drop all on a new canvas moves the nodes under the higher bar, and leaves 
   await w.click("pilot-all");
   w.says();
   assert.deepEqual(w.ed.pan, pan);
+  reset();
+});
+
+/** Whether the drawn canvas has a field whose state is `st`. */
+const showsField = (el, st) => walk(el).some((e) => e.kind === "input" && e.args[0] === st);
+
+test("a released canvas name stops no draw: the bar shows the name as text, and the next look at the fields makes it again", () => {
+  reset();
+  const { ed, cx, keys } = typingEditor(), old = ed.fields.name, { description } = ed.fields;
+  old.release();
+  const bar = byId(ed.render(t, keys, null), "canvas-name");
+  assert.deepEqual([texts(bar), showsField(bar, old)], [[ed.history.now.name], false]);
+  assert.equal(ed.tendFields(), true);
+  const { name } = ed.fields;
+  assert.deepEqual([name === old, name.value(), ed.fields.description === description], [false, ed.history.now.name, true]);
+  assert.ok(showsField(byId(ed.render(t, keys, null), "canvas-name"), name));
+  typeIn(name, "Edited");
+  assert.equal(ed.history.now.name, "Edited", "typing edits the workflow again");
+  old.handlers.change(null, cx);
+  assert.equal(ed.history.now.name, "Edited");
+  assert.equal(ed.tendFields(), false);
+  ed.release();
+  assert.equal(name.released, true);
+  reset();
+});
+
+for (const key of ["name", "description"]) {
+  test(`a selection works with a released canvas ${key}, before the next look at the fields, and makes the field again`, () => {
+    reset();
+    const { ed } = typingEditor(), old = ed.fields[key], id = ed.history.now.nodes[0].id;
+    ed.edit({ ...ed.history.now, [key]: "Acme limits" });
+    old.release();
+    ed.select({ node: id });
+    assert.deepEqual([ed.sel, ed.fields[key] === old, ed.fields[key].value()], [{ node: id }, false, "Acme limits"]);
+    typeIn(ed.fields[key], "Acme");
+    assert.equal(ed.history.now[key], "Acme");
+    reset();
+  });
+}
+
+test("a released search box stops no draw: it shows its hint and the whole list, then gets its text back; a closed one stays closed", () => {
+  reset();
+  const { ed, cx, press, keys } = typingEditor();
+  press("space");
+  const old = ed.picker.query, all = ed.entries().length;
+  old.handlers.focus();
+  typeIn(old, "appro");
+  assert.ok(ed.entries().length < all);
+  old.release();
+  const box = byId(ed.render(t, keys, null), "picker");
+  assert.ok(texts(box).includes("Add a node…"));
+  assert.equal(ed.entries().length, all, "a released box filters nothing");
+  assert.equal(ed.tendFields(), true);
+  const { query } = ed.picker;
+  assert.deepEqual([query === old, query.value(), ed.lastQuery === query, ed.typed.size], [false, "appro", true, 0]);
+  const nodes = ed.history.now.nodes.length;
+  old.handlers.submit(null, cx);
+  assert.equal(ed.history.now.nodes.length, nodes, "the old field picks nothing");
+  query.release();
+  press("escape");
+  assert.equal(ed.tendFields(), false, "a closed search box is not made again");
+  ed.release();
+  reset();
+});
+
+test("a released frame name stops no draw: the menu shows the name as text, then a field with the frame's name", () => {
+  reset();
+  const { ed, cx, keys } = typingEditor(), ids = ed.history.now.nodes.slice(0, 2).map((n) => n.id);
+  ed.edit({ ...ed.history.now, groups: [{ id: "g1", title: "Build", color: "blue", nodes: ids }] });
+  ed.frameRight("g1", { position: { x: 40, y: 40 } }, cx);
+  const old = ed.frameMenu.title;
+  typeIn(old, "Build and test");
+  old.handlers.focus();
+  old.release();
+  assert.deepEqual(texts(byId(ed.render(t, keys, null), "frame-title")), ["Build and test"]);
+  assert.equal(ed.tendFields(), true);
+  const { title } = ed.frameMenu;
+  assert.deepEqual([title === old, title.value(), ed.lastTitle === title, ed.typed.size], [false, "Build and test", true, 0]);
+  typeIn(title, "Ship");
+  assert.equal(ed.history.now.groups[0].title, "Ship");
+  ed.release();
+  assert.equal(title.released, true);
+  reset();
+});
+
+test("a change that comes after the release of a field and before its repair gives no error and edits nothing", async () => {
+  reset();
+  const { ed, cx } = typingEditor(), ids = ed.history.now.nodes.slice(0, 2).map((n) => n.id);
+  ed.edit({ ...ed.history.now, groups: [{ id: "g1", title: "Build", color: "blue", nodes: ids }] });
+  ed.frameRight("g1", { position: { x: 40, y: 40 } }, cx);
+  const { title } = ed.frameMenu;
+  ed.openPicker({ x: 10, y: 10 });
+  const { query } = ed.picker, now = ed.history.now;
+  typeIn(query, "appro");
+  let draws = 0;
+  for (const st of [ed.fields.name, ed.fields.description, title, query]) {
+    st.release();
+    assert.doesNotThrow(() => st.handlers.change(null, { ...cx, notify() { draws += 1; } }));
+  }
+  assert.deepEqual([ed.history.now === now, ed.picker.text, draws], [true, "appro", 0]);
+  ed.release();
+  reset();
+});
+
+test("a canvas name that Herdr releases while a draft locks it gives no error", () => {
+  reset();
+  const { ed, cx } = typingEditor(), { name } = ed.fields, now = ed.history.now, { value } = name;
+  ed.pilot.phase = "review";
+  assert.equal(ed.nameLocked, true);
+  name.set_value("Edited");
+  name.handlers.change(null, cx);
+  assert.equal(name.value(), now.name, "a locked name goes back");
+  name.set_value("Edited");
+  name.value = () => { const text = value(); name.release(); return text; };
+  assert.doesNotThrow(() => name.handlers.change(null, cx), "released between the read and the write");
+  assert.equal(ed.history.now, now);
   reset();
 });

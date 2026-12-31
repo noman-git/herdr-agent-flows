@@ -1,10 +1,11 @@
 // Small drawing helpers shared by the mod's views, in the theme's colors.
 
 import { div, image, svg } from "gpui-kit";
-import { Input, h_flex, v_flex } from "gpui-base";
+import { h_flex, v_flex } from "gpui-base";
 import { home, knownAgents, setShared, shared, theme } from "herdr";
 import { RUNTIMES, programRow, runtimeOf } from "./runtimes.js";
 import { notGitText, tildeOf } from "./fields.js";
+import { drawInput } from "./textstate.js";
 import { MOD, sharedKey } from "./modname.js";
 
 const AGENTS_KEY = sharedKey("agents");
@@ -111,11 +112,14 @@ export function lockedField(t, id, value, { height = 30 } = {}) {
     .tooltip("Keep or discard the pilot's draft to change the name").child(div().min_w(0).overflow_hidden().text_ellipsis().whitespace_nowrap().child(value ?? ""));
 }
 
-/** A text box: Herdr's Input in a bordered field the height of a button row. */
-export function field(id, state, { height = 32 } = {}) {
+/** Text in the place of a field that Herdr released, until its view makes the field again. */
+export const hintText = (text) => div().text_color(theme().muted).child(text ?? "");
+
+/** A text box: Herdr's Input in a bordered field the height of a button row, or `hint` when Herdr released its state. */
+export function field(id, state, { height = 32, hint = "" } = {}) {
   const t = theme();
   return h_flex().id(id).h(height).px(10).items_center().rounded(6).border(1).border_color(t.border).bg(t.background).text_size(13).min_w(0)
-    .child(Input.new(state));
+    .child(drawInput(state, () => hintText(hint)));
 }
 
 /** The color of a pull request's status tone (see prStatus in prgithub.js): a failure and a ready one as in a terminal. */

@@ -589,3 +589,42 @@ test("the canvas tab gives the runner's answer to Approve back to the node dialo
   assert.equal((await click("send", async () => {})).at, last, "only Approve gets an answer");
   reset();
 });
+
+test("a released request field stops no draw of the Run dialog: it shows the hint and starts nothing, then gets its text back", () => {
+  reset();
+  const { view, cx, notes } = canvasView();
+  view.askRun("api", "request");
+  const colors = new Proxy({}, { get: () => "#000" }), old = view.runAsk.text;
+  const texts = () => walk(view.runDialog(colors)).flatMap((e) => e.kids.filter((k) => typeof k === "string"));
+  old.set_value("Fix the login redirect");
+  old.handlers.change(null, cx);
+  view.runAsk.where = "folder";
+  old.release();
+  assert.ok(texts().includes("What should the workflow do?"));
+  assert.equal(view.askedText(), "");
+  view.startRun(cx);
+  assert.ok(view.runAsk, "Start run does nothing");
+  notes.count = 0;
+  assert.doesNotThrow(() => old.handlers.change(null, cx), "a change between the release and the repair");
+  assert.deepEqual([view.runAsk.typed, notes.count], ["Fix the login redirect", 0]);
+  view.tendFields(cx);
+  const { text, where, slug, request } = view.runAsk;
+  assert.deepEqual([text === old, view.lastAsk === text, view.askedText(), where, slug, request, notes.count], [false, true, "Fix the login redirect", "folder", "api", "request", 1]);
+  old.handlers.change(null, cx);
+  view.tendFields(cx);
+  assert.equal(notes.count, 1, "a second look changes nothing");
+  text.release();
+  view.runAsk = null;
+  view.tendFields(cx);
+  assert.equal(view.lastAsk, text, "a closed dialog gets no new field");
+  reset();
+});
+
+test("an error of the text fields that is not a release shows, and the view's watch goes on", () => {
+  reset();
+  const { view, cx } = canvasView();
+  view.editor.fields.name.value = () => { throw new TypeError("another error"); };
+  assert.doesNotThrow(() => view.tendFields(cx));
+  assert.equal(view.fieldError, "another error");
+  reset();
+});

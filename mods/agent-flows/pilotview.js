@@ -9,7 +9,7 @@
 
 import { div, image } from "gpui-kit";
 import * as base from "gpui-base";
-import { Input, InputState, Scrollbar, h_flex, v_flex, v_virtual_list } from "gpui-base";
+import { InputState, Scrollbar, h_flex, v_flex, v_virtual_list } from "gpui-base";
 import { panes, run as command, shared } from "herdr";
 import { readText, remove, writeIf, writeOver } from "./files.js";
 import { canvasTabs, findSpace, freeSlug, runSpace, slugOf } from "./library.js";
@@ -25,10 +25,11 @@ import { presetOf } from "./editing.js";
 import { titleOf } from "./templates.js";
 import { DEFAULT_RUNTIME, adapterOf, effortsFor, permissionsOf, runtimeOf } from "./runtimes.js";
 import { pilotRuntime } from "./session.js";
-import { agentIcon, button, cutLines, icon, iconButton, label, linesOf, optionRows, partAnswered, partAnswers, partReading, partTabs, pill, rowsHeight, shownOptions, tint } from "./ui.js";
+import { agentIcon, button, cutLines, hintText, icon, iconButton, label, linesOf, optionRows, partAnswered, partAnswers, partReading, partTabs, pill, rowsHeight, shownOptions, tint } from "./ui.js";
 import { openChat } from "./chatdialog.js";
 import { isNew, noteAnswer, seeAnswer, seeShown } from "./seen.js";
 import { GONE, Queue, plain } from "./queue.js";
+import { TextFields, drawInput, drawTextarea, ifLive, textIn } from "./textstate.js";
 import { atRest, turnOf } from "./turn.js";
 import { SendAttempt } from "./sending.js";
 import { ACTIVE } from "./run.js";
@@ -443,18 +444,23 @@ export function pilotBindings(kit = base) {
   return [{ keystroke: "ctrl-j", action: NEWLINE_ACTION, context: `${FIELD_CONTEXT} > Input` }];
 }
 
-/** Takes out the new line the Textarea put in just before the cursor for a key, or the last one when it has no cursor. */
-export function dropNewline(input) {
+/**
+ * Takes out the new line the Textarea put in just before the cursor for a key, or the last one when it has no cursor.
+ * False when Herdr released the field.
+ */
+export const dropNewline = (input) => ifLive(() => {
   const v = input.value();
   const at = input.selected_range?.()?.start ?? v.length;
   if (at > 0 && v[at - 1] === "\n") {
     input.set_value(v.slice(0, at - 1) + v.slice(at));
     input.set_selected_range?.({ start: at - 1, end: at - 1 });
   } else if (v.endsWith("\n")) input.set_value(v.slice(0, -1));
-}
+  return true;
+}, false);
 
 export class PilotView {
-  constructor({ editor, session }) {
+  /** `kit` has Herdr's text states; a test gives one with no Textarea, as an older Herdr has. */
+  constructor({ editor, session, kit = base }) {
     this.editor = editor;
     this.session = session;
     this.phase = "idle";
@@ -485,17 +491,23 @@ export class PilotView {
     this.version = 0;
     this.handedAt = Date.now();
     this.seenTurn = null;
-    this.name = InputState.new({ placeholder: "Workflow name" });
-    this.name.on("change", (_e, cx) => cx.notify());
-    ({ input: this.input, multiLine: this.multiLine } = promptField(PROMPT));
-    this.input.on("submit", (e, cx) => this.submitted(e, cx));
-    this.input.on("change", (_e, cx) => {
-      if (!this.sending && this.input.value().trim()) this.sawAnswer();
-      cx.notify();
+    /** The text states `name`, a new canvas's name in its review, and `input`, the prompt box (see textstate.js). */
+    this.boxes = new TextFields(this);
+    this.boxes.add("name", () => InputState.new({ placeholder: "Workflow name" }), { change: (_text, cx) => cx.notify() });
+    this.boxes.add("input", () => {
+      const made = promptField(PROMPT, kit);
+      this.multiLine = made.multiLine;
+      return made.input;
+    }, {
+      submit: (e, cx) => this.submitted(e, cx),
+      change: (text, cx) => {
+        if (!this.sending && text.trim()) this.sawAnswer();
+        cx.notify();
+      },
+      focus: () => { this.typing = true; },
+      blur: () => { this.typing = false; },
+      paste_other: (_e, cx) => this.pasteKey(cx),
     });
-    this.input.on("focus", () => { this.typing = true; });
-    this.input.on("blur", () => { this.typing = false; });
-    this.input.on("paste_other", (_e, cx) => this.pasteKey(cx));
     this.images = [];
     this.pasting = 0;
     this.imageCount = 0;
@@ -606,7 +618,7 @@ export class PilotView {
       return;
     }
     if (e?.shift) return;
-    dropNewline(this.input);
+    if (!dropNewline(this.input)) return;
     if (e?.secondary) return this.editor.commandEnter?.(cx);
     this.send(cx);
   }
@@ -616,11 +628,11 @@ export class PilotView {
    * command. The first message starts the pilot with no pane. While the pilot works, Claude Code queues the text.
    */
   send(cx) {
-    const text = this.input.value().trim();
+    const text = this.boxes.read("input")?.trim();
     const images = this.images;
     const s = this.session();
-    if ((!text && !images.length) || !s) return;
-    this.input.set_value("");
+    if (text === undefined || (!text && !images.length) || !s) return;
+    this.boxes.set("input", "");
     this.images = [];
     this.error = "";
     s.sendWarning = null;
@@ -638,7 +650,7 @@ export class PilotView {
         if (this.result === "stopped") this.result = "working";
       } catch (e) {
         this.error = `The pilot did not get it: ${e.message}`;
-        this.input.set_value(text);
+        this.boxes.set("input", text);
         this.images = [...images, ...this.images];
       }
       this.sending = false;
@@ -1334,7 +1346,7 @@ export class PilotView {
     this.phase = "review";
     if (this.editor.autoFit) this.editor.needFit = true;
     this.kept = new Set(this.changes.map((c) => c.id));
-    this.name.set_value(this.draft.name || "");
+    this.boxes.set("name", this.draft.name || "");
   }
 
   stop(cx) {
@@ -1359,7 +1371,7 @@ export class PilotView {
 
   merged() {
     const flow = mergeFlows(this.base, this.draft, this.changes, this.kept);
-    if (!this.base) flow.name = this.name.value().trim() || flow.name;
+    if (!this.base) flow.name = this.boxes.last("name").trim() || flow.name;
     return flow;
   }
 
@@ -1429,7 +1441,7 @@ export class PilotView {
     if (this.baseProblem) throw new Error(this.baseProblem);
     if (!this.base) {
       await this.editor.load();
-      this.name.set_value(this.draft.name || "");
+      this.boxes.set("name", this.draft.name || "");
     }
     this.error = !this.base ? "The canvas was deleted since this review opened. Save canvas makes it again from the draft, and Discard closes the review."
       : this.changes.length || this.conflicts.length ? "The canvas changed since this review opened. Check the changes, then press Keep again."
@@ -2455,7 +2467,7 @@ export class PilotView {
       .child(div().min_w(0).overflow_hidden().text_ellipsis().whitespace_nowrap().tooltip(L.title).text_size(13).font_weight(600).child(L.title));
     if (L.fresh) {
       head.child(div().flex_none().text_size(12.5).text_color(t.muted).child("Name"))
-        .child(h_flex().w(170).h(28).px(8).flex_none().items_center().rounded(6).bg(t.canvas ?? t.background).border(1).border_color(t.border).text_size(13).child(Input.new(this.name)));
+        .child(h_flex().w(170).h(28).px(8).flex_none().items_center().rounded(6).bg(t.canvas ?? t.background).border(1).border_color(t.border).text_size(13).child(drawInput(this.name, () => hintText(this.boxes.last("name") || this.draft?.name))));
     }
     const noteEl = L.note
       ? div().id("pilot-review-note").min_w(0).overflow_hidden().text_ellipsis().whitespace_nowrap().tooltip(L.note.text).text_size(12.5).text_color(L.note.color).child(L.note.text)
@@ -2604,7 +2616,7 @@ export class PilotView {
    * the pilot works or needs you, and while a draft or instructions wait for you. Otherwise it is one dim line.
    */
   boxFull(st) {
-    return Boolean(this.boxHover || this.typing || this.input.value().trim() || this.images.length || st.dot || this.phase === "failed" || this.error || this.warning);
+    return Boolean(this.boxHover || this.typing || textIn(this.input).trim() || this.images.length || st.dot || this.phase === "failed" || this.error || this.warning);
   }
 
   /** The warning of a send that ended with no answer, or "": each view of the canvas shows it until the next Send or Cancel. */
@@ -2641,7 +2653,8 @@ export class PilotView {
     else if (st.retry) box.border_color(t.blocked);
     if (this.images.length) box.child(this.imageTiles(t, !ask && this.phase !== "route"));
     const name = `${runtimeOf(this.setting?.runtime ?? "claude")?.name ?? "Claude Code"}${this.setting?.model ? ` · ${this.setting.model}` : ""}`;
-    const send = this.input.value().trim() || this.images.length ? (this.working ? "Queue" : "Send") : "";
+    const typed = this.boxes.read("input");
+    const send = typed !== null && (typed.trim() || this.images.length) ? (this.working ? "Queue" : "Send") : "";
     const shows = full && Boolean(st.text) && (st.dot || this.phase === "failed");
     const fit = boxRow(width, { pad: ask || this.phase === "route" ? 12 : 0, full, state: shows, retry: full && st.retry, stop: full && st.stop, chat: (st.chat || st.retry) && !ask, send, wide: st.wide });
     const stacked = this.multiLine && fit.stack;
@@ -2696,7 +2709,7 @@ export class PilotView {
    * inset when stacked, else at the field's width in the row, as the last render of a box that wide had it.
    */
   rows(width) {
-    const text = this.input.value();
+    const text = textIn(this.input);
     if (!this.multiLine) return 1;
     if (this.stacked(width)) return textRows(text, width - STACK_INSET);
     const field = this.lastRow?.box === width ? this.lastRow.field : boxRow(width, { pad: this.boxPad(), send: text.trim() ? "Queue" : "" }).width;
@@ -2706,8 +2719,22 @@ export class PilotView {
   /** The text field of the prompt box, at least `minW` wide. In the Textarea, Ctrl+J puts a new line at the cursor. */
   field(minW) {
     const el = div().id("pilot-field").flex_1().min_w(minW).overflow_hidden().text_size(13);
-    if (!this.multiLine) return el.child(Input.new(this.input));
-    return el.key_context(FIELD_CONTEXT).on_action(NEWLINE_ACTION, (_e, cx) => { this.input.replace("\n"); cx.notify(); }).child(base.Textarea.new(this.input));
+    const hint = () => hintText(PROMPT);
+    if (!this.multiLine) return el.child(drawInput(this.input, hint));
+    return el.key_context(FIELD_CONTEXT).on_action(NEWLINE_ACTION, (_e, cx) => { if (ifLive(() => { this.input.replace("\n"); return true; })) cx.notify(); }).child(drawTextarea(this.input, hint));
+  }
+
+  /** Makes the prompt box and the name field again when Herdr released them, with their text; true when it made one. */
+  mend() {
+    const made = this.boxes.mend();
+    if (made.includes("input")) this.typing = false;
+    return made.length > 0;
+  }
+
+  /** Frees the prompt box and the name field, when the canvas's view goes. */
+  release() {
+    this.boxes.release();
+    this.typing = false;
   }
 
   /**

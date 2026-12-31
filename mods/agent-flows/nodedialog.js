@@ -19,6 +19,7 @@ import { titleOf } from "./templates.js";
 import { openAgentChat } from "./pane.js";
 import { agentIcon, button, field, iconButton, label, oneLine, pill } from "./ui.js";
 import { dialogClosed } from "./dialogs.js";
+import { TextFields } from "./textstate.js";
 import { MOD, sharedKey } from "./modname.js";
 
 /** The shared key the node dialog writes for the canvas tab: `{canvas, act: {action, run, node, text}, at}`. */
@@ -28,6 +29,7 @@ export const NODE_ACT = sharedKey("node.act");
 export const NODE_DID = sharedKey("node.did");
 
 /** How often the dialog reads the run and the plan, also while it waits for the answer to Approve, and how long that wait is. */
+const HINTS = { note: "Changes for the plan, if any", reply: "Reply to the agent" };
 const POLL_MS = 1000, ANSWER_POLL_MS = 150, ANSWER_MS = 15000;
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -60,6 +62,8 @@ export class NodeDialog {
   constructor(spec, overlay) {
     this.spec = spec;
     this.overlay = overlay;
+    /** The text states `note` and `reply` (see textstate.js). */
+    this.fields = new TextFields(this);
     this.run = null;
     /** What the Approval's input is now (see readHeld), or null when the dialog needs no file. */
     this.content = null;
@@ -76,12 +80,9 @@ export class NodeDialog {
   }
 
   init(cx) {
-    this.note = InputState.new({ placeholder: "Changes for the plan, if any" });
-    this.note.on("change", (_e, cx) => cx.notify());
-    this.note.on("submit", (_e, cx) => this.sendChanges(cx));
-    this.reply = InputState.new({ placeholder: "Reply to the agent" });
-    this.reply.on("change", (_e, cx) => cx.notify());
-    this.reply.on("submit", (_e, cx) => this.sendReply(cx));
+    const change = (_text, cx) => cx.notify();
+    this.fields.add("note", () => InputState.new({ placeholder: HINTS.note }), { change, submit: (_e, cx) => this.sendChanges(cx) });
+    this.fields.add("reply", () => InputState.new({ placeholder: HINTS.reply }), { change, submit: (_e, cx) => this.sendReply(cx) });
     cx.spawn(async (cx) => {
       for (;;) {
         if (await this.load().catch(() => false)) cx.notify();
@@ -160,10 +161,16 @@ export class NodeDialog {
     });
   }
 
+  /** The text of field `key`, or "" when Herdr released it: then nothing goes out. */
+  typed(key) { return this.fields.read(key)?.trim() ?? ""; }
+
+  /** The field `key`, or its last text or hint while Herdr has released it. */
+  box(id, key, opts = {}) { return field(id, this[key], { ...opts, hint: this.fields.last(key) || HINTS[key] }); }
+
   sendChanges(cx) {
-    const text = this.note.value().trim();
+    const text = this.typed("note");
     if (!text) return;
-    this.note.set_value("");
+    this.fields.set("note", "");
     this.warn = "";
     this.act("send", text);
     cx.notify();
@@ -171,9 +178,9 @@ export class NodeDialog {
 
   /** Types your reply into the terminal of the agent, which then works again. */
   sendReply(cx) {
-    const text = this.reply.value().trim();
+    const text = this.typed("reply");
     if (!text) return;
-    this.reply.set_value("");
+    this.fields.set("reply", "");
     this.act("tell", text);
     cx.notify();
   }
@@ -195,8 +202,7 @@ export class NodeDialog {
 
   /** Frees the note and the reply when the view goes, and tells the canvas tab that the dialog closed, once; Chat and Switch agent open another dialog next. */
   release() {
-    this.note?.release();
-    this.reply?.release();
+    this.fields.release();
     if (this.closed) return;
     this.closed = true;
     dialogClosed(this.spec.canvas, this.next);
@@ -262,11 +268,11 @@ export class NodeDialog {
     }
     const { seen } = this, row = h_flex().gap(8).justify_end();
     if (chat) row.child(chat);
-    row.child(button("node-send", "Send changes", (_e, cx) => this.sendChanges(cx), { disabled: !this.note.value().trim() }));
+    row.child(button("node-send", "Send changes", (_e, cx) => this.sendChanges(cx), { disabled: !this.typed("note") }));
     row.child(button("node-approve", "Approve", (_e, cx) => this.approve(seen, cx), { solid: true, disabled: Boolean(this.clicked) }));
     foot.push(v_flex().w_full().gap(10)
       .when(Boolean(this.warn), (x) => x.child(div().id("node-warn").text_size(12.5).text_color(t.blocked).child(this.warn)))
-      .child(field("node-note", this.note, { height: 40 })).child(row));
+      .child(this.box("node-note", "note", { height: 40 })).child(row));
   }
 
   /** What the agent before the Approval sends, by its wire: "the plan", else the wire's name in quotes. */
@@ -366,8 +372,8 @@ export class NodeDialog {
       body.child(div().text_size(13).child(`${n.bg.count} task${n.bg.count === 1 ? "" : "s"} still run${n.bg.count === 1 ? "s" : ""}${n.bg.label ? `: ${n.bg.label}` : ""}`));
     }
     body.child(h_flex().w_full().gap(8).items_center()
-      .child(div().flex_1().min_w(0).child(field("node-reply", this.reply)))
-      .child(button("node-reply-send", "Send", (_e, cx) => this.sendReply(cx), { disabled: !this.reply.value().trim() })));
+      .child(div().flex_1().min_w(0).child(this.box("node-reply", "reply")))
+      .child(button("node-reply-send", "Send", (_e, cx) => this.sendReply(cx), { disabled: !this.typed("reply") })));
   }
 
   /** One input or output: a web address as a link, changes as a numbered list, other text as Markdown. */

@@ -15,9 +15,13 @@ import { canvasNameProblem, freeSlug, recentFolders, slugOf, spaceDir } from "./
 import { gitPlace } from "./runner.js";
 import { button, field, gitWarning, label, pill } from "./ui.js";
 import { MOD } from "./modname.js";
+import { TextFields } from "./textstate.js";
 
 /** How long the dialog waits after the folder box changes before it checks the folder. */
 export const FOLDER_WAIT_MS = 400;
+const NAME_HINT = "Canvas name";
+const NOT_READY = "The Name and Folder boxes were not ready. Try again.";
+const FOLDER_HINT = "~/code/acme-api";
 
 const expand = (p) => (p === "~" ? home() : p.startsWith("~/") ? `${home()}${p.slice(1)}` : p);
 const short = (p) => {
@@ -28,9 +32,10 @@ const short = (p) => {
 export class NewCanvas {
   constructor({ dir, examples, overlay, space }) {
     Object.assign(this, { dir, examples, overlay, spaceId: space ?? null });
-    this.name = InputState.new({ placeholder: "Canvas name" });
-    this.folder = InputState.new({ placeholder: "~/code/acme-api" });
-    this.folder.on("change", (_e, cx) => { this.lookFolder(cx, FOLDER_WAIT_MS); cx.notify(); });
+    /** The text states `name` and `folder` (see textstate.js). */
+    this.fields = new TextFields(this);
+    this.fields.add("name", () => InputState.new({ placeholder: NAME_HINT }));
+    this.fields.add("folder", () => InputState.new({ placeholder: FOLDER_HINT }), { change: (_text, cx) => { this.lookFolder(cx, FOLDER_WAIT_MS); cx.notify(); } });
     /** gitPlace's answer for the folder checked last, `{folder, place}`, and the number of the newest check. */
     this.place = null;
     this.folderSeq = 0;
@@ -51,18 +56,20 @@ export class NewCanvas {
    */
   fill(dir = spaceDir(this.space, panes(), home())) {
     if (!dir || dir === this.shownDir) return;
-    const now = this.folder.value().trim();
+    const now = this.typedFolder();
     if (now && now !== this.filled) return;
     this.shownDir = dir;
     this.filled = short(dir);
-    this.folder.set_value(this.filled);
+    this.fields.set("folder", this.filled);
   }
 
   /** Frees the dialog's text states, when its view goes. */
   release() {
-    this.name.release();
-    this.folder.release();
+    this.fields.release();
   }
+
+  /** The folder in the box, or the last one that was in it when Herdr released the box. */
+  typedFolder() { return this.fields.last("folder").trim(); }
 
   get space() {
     const all = (spaces() ?? []).filter((s) => !s.machine);
@@ -77,7 +84,7 @@ export class NewCanvas {
         const r = await exec("git", ["rev-parse", "--show-toplevel"], { cwd: dir, timeout: 5000 }).catch(() => null);
         this.fill(r?.code === 0 && r.stdout.trim() ? r.stdout.trim() : dir);
       }
-      await this.check(this.folder.value().trim(), ++this.folderSeq);
+      await this.check(this.typedFolder(), ++this.folderSeq);
       this.canvases = await listCanvases(this.dir).catch(() => []);
       const out = [];
       for (const file of (await listDir(this.examples)).filter((n) => n.endsWith(".json")).sort()) {
@@ -102,14 +109,14 @@ export class NewCanvas {
     cx.spawn(async (cx) => {
       if (wait) await cx.sleep(wait);
       if (seq !== this.folderSeq) return;
-      await this.check(this.folder.value().trim(), seq);
+      await this.check(this.typedFolder(), seq);
       cx.notify();
     });
   }
 
   /** Puts `folder` in the box and checks it. */
   setFolder(folder, cx) {
-    this.folder.set_value(folder);
+    this.fields.set("folder", folder);
     this.lookFolder(cx, 0);
     cx.notify();
   }
@@ -117,16 +124,17 @@ export class NewCanvas {
   /** Whether the folder in the box was checked and is not in a git repository. */
   notGit() {
     const p = this.place;
-    return Boolean(p && p.folder === this.folder.value().trim() && p.place && !p.place.root);
+    return Boolean(p && p.folder === this.typedFolder() && p.place && !p.place.root);
   }
 
   async create() {
     const space = this.space;
     if (!space) throw new Error("No space shows. Open a space first.");
+    if (this.fields.dead().length) throw new Error(NOT_READY);
     const name = this.name.value().trim();
     const problem = canvasNameProblem(name, space);
     if (problem) throw new Error(problem);
-    const folder = expand(this.folder.value().trim());
+    const folder = expand(this.typedFolder());
     if (!folder) throw new Error("Choose the folder where its agents work.");
     if (!(await isDir(folder))) throw new Error(`There is no folder ${short(folder)}.`);
     const from = this.templates.find((x) => x.slug === this.from)?.flow ?? blank(name);
@@ -148,23 +156,23 @@ export class NewCanvas {
     // flex_none keeps each row at its own height: without it, a short body makes the Name field lower before it scrolls.
     const add = (el) => body.child(el.flex_none());
     add(label("Name"));
-    add(field("new-canvas-name", this.name, { height: 34 }));
+    add(field("new-canvas-name", this.name, { height: 34, hint: this.fields.last("name") || NAME_HINT }));
     add(label("Folder: where its agents and sessions work"));
     add(h_flex().gap(8).items_center()
-      .child(div().flex_1().min_w(0).child(field("new-canvas-folder", this.folder, { height: 34 })))
+      .child(div().flex_1().min_w(0).child(field("new-canvas-folder", this.folder, { height: 34, hint: this.fields.last("folder") || FOLDER_HINT })))
       .child(button("new-canvas-choose", "Choose…", (_e, cx) => cx.spawn(async (cx) => {
-        const start = expand(this.folder.value().trim()) || this.shownDir || home();
+        const start = expand(this.typedFolder()) || this.shownDir || home();
         const dir = await pickFolderAt(start, "Where the canvas's agents work");
         if (dir) this.setFolder(short(dir), cx);
-        if (dir && !this.name.value().trim()) this.name.set_value(dir.split("/").filter(Boolean).pop() ?? "");
+        if (dir && !this.fields.last("name").trim()) this.fields.set("name", dir.split("/").filter(Boolean).pop() ?? "");
         cx.notify();
       }))));
-    if (this.notGit()) add(gitWarning(t, "new-canvas-git", this.folder.value().trim(), this.place.place, (folder, cx) => this.setFolder(folder, cx)));
+    if (this.notGit()) add(gitWarning(t, "new-canvas-git", this.typedFolder(), this.place.place, (folder, cx) => this.setFolder(folder, cx)));
     if (!this.shownDir) this.fill();
     const recent = recentFolders(this.shownDir || space?.folder || "", this.canvases);
     if (recent.length) {
       add(h_flex().gap(6).flex_wrap().items_center().child(div().text_size(12).text_color(t.muted).child("Recent"))
-        .children(recent.map((f, i) => pill(`new-canvas-recent-${i}`, short(f), expand(this.folder.value().trim()) === f, (_e, cx) => this.setFolder(short(f), cx)))));
+        .children(recent.map((f, i) => pill(`new-canvas-recent-${i}`, short(f), expand(this.typedFolder()) === f, (_e, cx) => this.setFolder(short(f), cx)))));
     }
     add(label("Start from"));
     add(h_flex().gap(6).flex_wrap()
@@ -179,7 +187,7 @@ export class NewCanvas {
         this.error = "";
         await this.create().catch((e) => { this.error = e.message; });
         cx.notify();
-      }), { solid: true, disabled: !this.loaded })));
+      }), { solid: true, disabled: !this.loaded || this.fields.dead().length > 0 })));
     return v_flex().id("new-canvas").size_full().p(22).gap(12).bg(t.popover ?? t.background).text_color(t.foreground)
       .child(div().id("new-canvas-title").flex_none().font_weight(600).text_size(16).child(`New canvas in ${space?.name ?? "this space"}`))
       .child(body).child(foot);

@@ -4,6 +4,7 @@
 
 import { readFileSync } from "node:fs";
 import { host } from "herdr";
+import { states } from "gpui-base";
 import { fakeFiles } from "./fs.mjs";
 import AgentFlows from "../../mods/agent-flows/main.js";
 
@@ -26,7 +27,9 @@ export function fakeClock() {
 /**
  * A fake clock that also ends sleeps: `tab()` is a cx for one tab's loops, whose `end()` stops them as Herdr does when
  * the tab closes, so what they wait on never settles; `advance(ms)` moves the clock on through each sleep that ends;
- * `pause(ms)` moves only the clock on, as a sleep of the Mac does.
+ * `pause(ms)` moves only the clock on, as a sleep of the Mac does. A sleep belongs to the view whose call runs when it
+ * starts (`states.running` in the gpui-base stub), and what goes on after it runs in a call of that view; `close(owner)`
+ * releases that view's text states, and its sleeps never end, as in Herdr.
  */
 export function steppedClock() {
   const clock = fakeClock();
@@ -34,11 +37,15 @@ export function steppedClock() {
   const settle = async () => { for (let i = 0; i < 20; i += 1) await new Promise((ok) => setImmediate(ok)); };
   clock.tab = () => {
     const tab = { ended: false };
-    return { sleep: (ms) => new Promise((ok) => sleeps.add({ at: clock.t + ms, ok, tab })), end() { tab.ended = true; } };
+    return { sleep: (ms) => new Promise((ok) => sleeps.add({ at: clock.t + ms, ok, tab, owner: states.running })), end() { tab.ended = true; } };
   };
   clock.pause = (ms) => {
     clock.t += ms;
     for (const s of sleeps) s.at += ms;
+  };
+  clock.close = (owner) => {
+    states.closed(owner);
+    for (const s of sleeps) if (s.owner === owner) sleeps.delete(s);
   };
   clock.advance = async (ms) => {
     const until = clock.t + ms;
@@ -48,6 +55,7 @@ export function steppedClock() {
       if (!next) break;
       sleeps.delete(next);
       clock.t = next.at;
+      states.running = next.owner;
       next.ok();
       await settle();
     }

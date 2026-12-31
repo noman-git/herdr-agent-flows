@@ -26,11 +26,12 @@ import { dialogOf } from "./sessionstate.js";
 import { openSettings } from "./settings.js";
 import { gitPlace } from "./runner.js";
 import { notGitText, tildeOf } from "./fields.js";
+import { drawInput, ifLive, isDead, setText, textIn } from "./textstate.js";
 import { ACTIVE, addressOf, agentLine, isWorking, reportAsk, stateOf, switchRestarts, workLine } from "./run.js";
 import { TRY_AGAIN, isStop } from "./agentstate.js";
 import { openAgentChat } from "./pane.js";
 import { openNodeDialog } from "./nodedialog.js";
-import { agentIcon, button, field, icon, iconButton, label, linesOf, lockedField, oneLine, optionRows, partAnswered, partAnswers, partReading, partTabs, pill, prCells, rowsHeight, shownOptions, tint } from "./ui.js";
+import { agentIcon, button, field, hintText, icon, iconButton, label, linesOf, lockedField, oneLine, optionRows, partAnswered, partAnswers, partReading, partTabs, pill, prCells, rowsHeight, shownOptions, tint } from "./ui.js";
 
 const ZOOM = { min: 0.4, max: 1.6 };
 /** Duration of a single border-trace highlight sweep on opened run sections, in ms. */
@@ -188,6 +189,8 @@ export function steadyHeight(seen, ask, adapter = adapterOf()) {
 
 /** The open question of a run's node that the canvas shows as a card: while the node asks and the run is active. */
 const openAsk = (run, id) => (ACTIVE.includes(run.status) && run.nodes[id]?.asks && run.nodes[id]?.ask) || null;
+/** The hint in the search box, which with `wire` lists only the nodes that take that wire. */
+const queryHint = (wire) => (wire ? "Add a node for this wire…" : "Add a node…");
 /** The reply of a run's node that waits for your reply (see "report" in run.js), while the run is active; else null. */
 const openReply = (run, id) => (ACTIVE.includes(run.status) && run.nodes[id]?.state === "needs" && !run.nodes[id].reply?.closed && run.nodes[id].reply) || null;
 /** What a node with an open reply card does, for the card's title and the run's: "waits for your reply", or that Esc stopped it. */
@@ -334,6 +337,9 @@ export class Editor {
     this.conflict = new FileConflict(this);
     /** The reply field of each card of a node that waits for your reply, by "<run>/<node>" (see syncReplies). */
     this.replies = new Map();
+    /** The message each of those cards shows, and the text typed as its reply, by the same key: a released field gets it back. */
+    this.replyTo = new Map();
+    this.drafts = new Map();
     /** The height each run node's question card keeps from part to part (see steadyHeight), by "<run>/<node>". */
     this.askTall = new Map();
     /** The nodes whose Try again is under way, by "<run>/<node>". */
@@ -407,7 +413,7 @@ export class Editor {
       } else if (openReply(run, def.id)) {
         const raw = String(n.reply.text ?? ""), was = this.index.items.get(id)?.replies.get(def.id);
         const full = was?.raw === raw ? was.full : raw.trim(), text = was?.raw === raw ? was.text : replyText({ text: full });
-        item.replies.set(def.id, { def, raw, full, text, h: replyTall(text), report: Boolean(n.reply.interrupted) || (Boolean(full) && !n.reply.asks) });
+        item.replies.set(def.id, { def, message: n.reply.id ?? raw, raw, full, text, h: replyTall(text), report: Boolean(n.reply.interrupted) || (Boolean(full) && !n.reply.asks) });
       }
       if (n.state === "needs" && isStop(n.agent)) item.stops.add(def.id);
     }
@@ -890,18 +896,19 @@ export class Editor {
 
   /**
    * Fills the text fields with the workflow's values; typing edits the workflow. The fields are made once, the first
-   * time, because a text state lives until it is released: one per selection would leak.
+   * time, because a text state lives until it is released: one per selection would leak. One that Herdr released is
+   * made again.
    */
   bind() {
     const f = this.history.now;
     const make = (key, placeholder, read, apply) => {
-      if (this.fields[key]) return;
+      if (this.fields[key] && !isDead(this.fields[key])) return;
       const s = InputState.new({ placeholder });
       s.on("change", (_e, cx) => {
-        const now = read(this.history.now) ?? "";
-        if (s.value() === now) return;
-        if (this.nameLocked) s.set_value(now);
-        else apply(s.value());
+        const text = this.fields[key] === s ? textIn(s, null) : null, now = read(this.history.now) ?? "";
+        if (text === null || text === now) return;
+        if (this.nameLocked) setText(s, now);
+        else apply(text);
         cx.notify();
       });
       this.fields[key] = s;
@@ -916,11 +923,15 @@ export class Editor {
   /** Whether the canvas name takes no typing: a draft shows, also while the pilot still works, and Keep needs a canvas with no new edits. */
   get nameLocked() { return this.pilot.phase === "review" || this.pilot.drafting; }
 
-  /** Frees the editor's text states, when its view goes: the name and description fields, the search box, the frame name and the reply fields. */
+  /**
+   * Frees the canvas's text states, when its view goes: the name and description fields, the search box, the frame name,
+   * the reply fields and the pilot's boxes.
+   */
   release() {
+    this.pilot.release();
     for (const st of [...Object.values(this.fields), this.lastQuery, this.lastTitle, ...this.replies.values()]) st?.release();
     this.typed.clear();
-    this.replies.clear();
+    for (const kept of [this.replies, this.replyTo, this.drafts]) kept.clear();
     this.fields = {};
     this.lastQuery = this.lastTitle = null;
   }
@@ -1120,12 +1131,22 @@ export class Editor {
     const g = (this.history.now.groups ?? []).find((x) => x.id === id);
     if (!g) return;
     this.frameSel = id;
+    this.frameMenu = { id, at: this.local(e), title: this.newTitle(g) };
+    cx.notify();
+  }
+
+  /** The text state of frame `g`'s name, in the place of the last one. */
+  newTitle(g) {
     this.drop(this.lastTitle);
     const title = this.lastTitle = this.watchFocus(InputState.new({ placeholder: "Frame name" }));
     title.set_value(g.title);
-    title.on("change", (_e, cx) => { this.edit(updateGroup(this.history.now, id, { title: title.value() })); cx.notify(); });
-    this.frameMenu = { id, at: this.local(e), title };
-    cx.notify();
+    title.on("change", (_e, cx) => {
+      const text = this.lastTitle === title ? textIn(title, null) : null;
+      if (text === null) return;
+      this.edit(updateGroup(this.history.now, g.id, { title: text }));
+      cx.notify();
+    });
+    return title;
   }
 
   /** A frame: a colored title bar with its name and node count, and a light fill in the same color. */
@@ -1152,7 +1173,7 @@ export class Editor {
       .child(div().flex_1().child(text)).child(div().text_size(11).text_color(t.muted).child(keys))
       .on_click((_e, cx) => { this.frameMenu = null; run(); this.focusCanvas(); cx.notify(); });
     const box = this.popup(t, "frame-menu", m.at, 230, 230);
-    box.child(div().px(4).pb(4).child(field("frame-title", m.title, { height: 30 })));
+    box.child(div().px(4).pb(4).child(field("frame-title", m.title, { height: 30, hint: g.title })));
     box.child(h_flex().px(10).h(30).gap(8).items_center()
       .child(div().flex_1().text_size(13).child("Color"))
       .children(GROUP_COLORS.map((c) => div().id(`frame-color-${c}`).w(14).h(14).rounded(7).bg(FRAME_INK[c]).cursor_pointer()
@@ -1437,19 +1458,36 @@ export class Editor {
 
   /** Opens the search box at a canvas point; with `wire`, it lists only the nodes that take that wire and wires the pick. */
   openPicker(at, wire = null) {
-    this.drop(this.lastQuery);
-    const query = this.lastQuery = this.watchFocus(InputState.new({ placeholder: wire ? "Add a node for this wire…" : "Add a node…" }));
-    query.on("change", (_e, cx) => { if (this.picker) this.picker.index = 0; cx.notify(); });
-    query.on("submit", (_e, cx) => { const list = this.entries(); if (list[this.picker?.index ?? 0]) this.pick(list[this.picker.index ?? 0]); cx.notify(); });
+    const query = this.newQuery(wire);
     const type = wire ? newWire(this.history.now, wire).type : null;
     this.picker = { at, world: this.toWorld(at), wire, type: type === "any" ? null : type, index: 0, mode: "list", query };
     query.focus();
   }
 
+  /** The text state of the search box, with `text`, in the place of the last one. */
+  newQuery(wire, text = "") {
+    this.drop(this.lastQuery);
+    const query = this.lastQuery = this.watchFocus(InputState.new({ placeholder: queryHint(wire) }));
+    if (text) query.set_value(text);
+    query.on("change", (_e, cx) => {
+      const text = this.lastQuery === query ? textIn(query, null) : null;
+      if (text === null) return;
+      if (this.picker) Object.assign(this.picker, { index: 0, text });
+      cx.notify();
+    });
+    query.on("submit", (_e, cx) => {
+      if (this.lastQuery !== query) return;
+      const list = this.entries();
+      if (list[this.picker?.index ?? 0]) this.pick(list[this.picker.index ?? 0]);
+      cx.notify();
+    });
+    return query;
+  }
+
   /** What the search box lists: Custom agent, Your nodes, the built-in agents, then the flow nodes; filtered. */
   entries() {
     const p = this.picker;
-    const q = p.query.value().trim().toLowerCase();
+    const q = textIn(p.query).trim().toLowerCase();
     const out = [{ group: "Custom", label: "Agent…", note: "set it up in its settings", setup: true, spec: { kind: "agent", template: "custom" }, node: { kind: "agent", template: "custom" } }];
     for (const preset of this.presets) out.push({ group: "Your nodes", label: preset.name, note: runtimeOf(preset.runtime || "claude")?.name ?? "", spec: { kind: "agent", preset }, node: { kind: "agent", ...preset } });
     for (const id of ["planner", "builder", "verifier"]) out.push({ group: "Built in", label: TEMPLATES[id].title, note: TEMPLATES[id].outputs.map((x) => x.name).join(", "), spec: { kind: "agent", template: id }, node: { kind: "agent", template: id } });
@@ -1576,7 +1614,7 @@ export class Editor {
     const names = [
       div().id("space-name").text_color(t.muted).whitespace_nowrap().child(f.space?.name ?? "Template").tooltip(f.folder ? shortPath(f.folder) : "No folder"),
       div().text_color(t.dim ?? t.muted).child("/"),
-      div().w(narrow ? 180 : NAME_W).flex_shrink(narrow ? 1 : 0).min_w(100).font_weight(600).child(this.nameLocked ? lockedField(t, "canvas-name", f.name) : field("canvas-name", this.fields.name, { height: 30 })),
+      div().w(narrow ? 180 : NAME_W).flex_shrink(narrow ? 1 : 0).min_w(100).font_weight(600).child(this.nameLocked ? lockedField(t, "canvas-name", f.name) : field("canvas-name", this.fields.name, { height: 30, hint: f.name })),
     ];
     if (runs) names.push(runs);
     const save = button("save", "Save", (_e, cx) => {
@@ -2051,6 +2089,7 @@ export class Editor {
     const s = this.toScreen({ x: left, y: b.y + b.h + ASK.gap });
     const joint = this.toScreen({ x: b.x + 40, y: b.y + b.h });
     const field = this.replies.get(key), message = run.nodes[def.id].reply?.id;
+    const input = field ? ifLive(() => Input.new(field)) : null;
     const chip = (id, text, act, solid = false) => h_flex().id(id).h(26 * z).px(12 * z).flex_none().items_center().rounded(13 * z).border(1)
       .border_color(solid ? t.solid : t.border).bg(solid ? t.solid : t.background).when(solid, (el) => el.text_color(t.solid_foreground))
       .text_size(12 * z).font_weight(solid ? 600 : 500).whitespace_nowrap().cursor_pointer().hover((el) => el.bg(solid ? t.solid : t.hover))
@@ -2070,48 +2109,95 @@ export class Editor {
       .when(Boolean(text), (el) => el.child(div().text_size(13 * z).when(full !== text, (x) => x.tooltip(full)).child(text)))
       .child(h_flex().gap(6 * z).items_center()
         .child(h_flex().id(`reply-field-${run.id}-${def.id}`).flex_1().min_w(0).h(28 * z).px(10 * z).items_center().rounded(8 * z).border(1).border_color(t.border)
-          .bg(t.canvas ?? t.background).text_size(12.5 * z).overflow_hidden().child(field ? Input.new(field) : div().text_color(t.muted).child(`Reply to ${titleOf(def)}`)))
-        .child(chip(`reply-send-${run.id}-${def.id}`, "Send", (cx) => field && this.reply(run.id, def.id, field.value(), cx, field), true)))
+          .bg(t.canvas ?? t.background).text_size(12.5 * z).overflow_hidden().child(input ?? div().text_color(t.muted).child(`Reply to ${titleOf(def)}`)))
+        .child(chip(`reply-send-${run.id}-${def.id}`, "Send", (cx) => input && this.reply(run.id, def.id, textIn(field), cx, true), true)))
       .child(buttons);
     return [div().absolute().left(joint.x).top(joint.y).w(2 * z).h(ASK.gap * z).bg(t.blocked), card];
   }
 
   /**
-   * Makes the reply field of each card under a node of this canvas's runs that waits for your reply, and releases the
-   * field of each card that went. The view's pass calls it, not render: Herdr makes no text state during render. True
+   * Makes the reply field of each card under a node of this canvas's runs that waits for your reply, releases the field
+   * of each card that went, and makes a field that Herdr released again with its text. Only tendFields calls it. True
    * when a field came or went.
    */
   syncReplies() {
     this.prepare();
     const want = new Map();
-    for (const { id, replies } of this.index.items.values()) for (const [node, { def }] of replies) want.set(`${id}/${node}`, [id, def]);
+    for (const { id, replies } of this.index.items.values()) for (const [node, { def, message }] of replies) want.set(`${id}/${node}`, [id, def, message]);
     let changed = false;
-    for (const [key, st] of this.replies) {
-      if (want.has(key)) continue;
-      this.drop(st);
+    for (const [key, st] of [...this.replies]) {
+      if (want.has(key) && !isDead(st)) continue;
       this.replies.delete(key);
+      this.drop(st);
       changed = true;
     }
-    for (const [key, [runId, d]] of want) {
+    for (const [key, message] of [...this.replyTo]) {
+      if (want.get(key)?.[2] === message) continue;
+      this.replyTo.delete(key);
+      this.drafts.delete(key);
+    }
+    for (const [key, [runId, d, message]] of want) {
+      this.replyTo.set(key, message);
       if (this.replies.has(key)) continue;
       const field = this.watchFocus(InputState.new({ placeholder: `Reply to ${titleOf(d)}` }));
-      field.on("submit", (_e, cx) => this.reply(runId, d.id, field.value(), cx, field));
+      const mine = () => this.replies.get(key) === field;
+      if (this.drafts.has(key)) field.set_value(this.drafts.get(key));
+      field.on("change", () => {
+        const text = mine() ? textIn(field, null) : null;
+        if (text !== null) this.drafts.set(key, text);
+      });
+      field.on("submit", (_e, cx) => { if (mine()) this.reply(runId, d.id, textIn(field), cx, true); });
       this.replies.set(key, field);
       changed = true;
     }
     return changed;
   }
 
-  /** Tells node `id` of run `runId` the text through the runner; on success it empties `field`, else the canvas shows why. */
-  reply(runId, id, text, cx, field = null) {
+  /**
+   * Makes the reply fields (see syncReplies), and makes each other text state of the canvas that Herdr released again.
+   * True when one changed. The view's watchRunner calls it, never render or a pass: see textstate.js.
+   */
+  tendFields() {
+    let changed = this.canvasSlug ? this.syncReplies() : false;
+    if (Object.values(this.fields).some(isDead)) {
+      this.bind();
+      changed = true;
+    }
+    if (this.picker && isDead(this.picker.query)) {
+      this.picker.query = this.newQuery(this.picker.wire, this.picker.text);
+      changed = true;
+    }
+    const g = this.frameMenu && (this.history.now.groups ?? []).find((x) => x.id === this.frameMenu.id);
+    if (g && isDead(this.frameMenu.title)) {
+      this.frameMenu.title = this.newTitle(g);
+      changed = true;
+    }
+    return this.pilot.mend() || changed;
+  }
+
+  /**
+   * Tells node `id` of run `runId` the text through the runner, else the canvas shows why. `typed` says that the text is
+   * from the card's field, which a success empties.
+   */
+  reply(runId, id, text, cx, typed = false) {
     const said = String(text ?? "").trim();
     if (!said) return;
-    this.act({ action: "tell", run: runId, node: id, text: said }).then(() => { this.flash = ""; field?.set_value(""); }, (e) => { this.flash = e.message; }).then(() => cx.notify());
+    const key = `${runId}/${id}`, message = this.replyTo.get(key);
+    this.act({ action: "tell", run: runId, node: id, text: said }).then(() => { this.flash = ""; if (typed) this.replySent(key, message, said); }, (e) => { this.flash = e.message; }).then(() => cx.notify());
+  }
+
+  /** Empties the reply field `key` after its text `said` went out, unless you typed other text since or the card shows a newer message. */
+  replySent(key, message, said) {
+    if (this.replyTo.get(key) !== message) return;
+    const field = this.replies.get(key), draft = this.drafts.get(key) ?? said;
+    if ((field ? textIn(field, draft) : draft).trim() !== said) return;
+    this.drafts.delete(key);
+    if (field) setText(field, "");
   }
 
   /** Closes the reply card of node `id` of run `runId` through the runner, for the message `reply` that the card shows. */
   dismissReply(runId, id, reply, cx) {
-    this.act({ action: "dismiss-reply", run: runId, node: id, reply }).then(() => { this.flash = ""; }, (e) => { this.flash = e.message; }).then(() => cx.notify());
+    this.act({ action: "dismiss-reply", run: runId, node: id, reply }).then(() => { this.flash = ""; this.drafts.delete(`${runId}/${id}`); }, (e) => { this.flash = e.message; }).then(() => cx.notify());
   }
 
   /** Answers a run node's open question with option `i` through the runner; a question that closed shows its reason. */
@@ -2310,7 +2396,7 @@ export class Editor {
       });
     box.child(h_flex().h(36).px(10).gap(8).items_center().rounded(7).bg(t.canvas ?? t.background).border(1).border_color(t.accent)
       .child(div().text_color(t.muted).child("⌕"))
-      .child(div().flex_1().min_w(0).text_size(13).child(Input.new(p.query)))
+      .child(div().flex_1().min_w(0).text_size(13).child(drawInput(p.query, () => hintText(queryHint(p.wire)))))
       .child(div().text_size(11).text_color(t.muted).child(p.wire ? `takes ${p.type ?? "any"}` : "")));
     let group = null;
     list.forEach((x, i) => {

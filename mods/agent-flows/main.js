@@ -9,7 +9,7 @@ import { isNew } from "./seen.js";
 import { firstLine } from "./sessionstate.js";
 import { shortError } from "./agentstate.js";
 import { View, div } from "gpui-kit";
-import { Scrollbar, Textarea, TextareaState, h_flex, v_flex, v_virtual_list } from "gpui-base";
+import { Scrollbar, TextareaState, h_flex, v_flex, v_virtual_list } from "gpui-base";
 import { appHome, checking, nextCommand, notify, panes, props, run as command, setShared, shared, spaces, theme, window as appWindow } from "herdr";
 import { branchOf, findSpace, uuid } from "./library.js";
 import { readText, writeText } from "./files.js";
@@ -24,13 +24,14 @@ import { titleOf } from "./templates.js";
 import { DEFAULT_RUNTIME, adapterOf } from "./runtimes.js";
 import { parse, workflowOf, workflowsOf } from "./flow.js";
 import { ACTIVE, workLine } from "./run.js";
-import { button, hasAgents, iconButton, label, loadAgents, oneLine, pill, prCells } from "./ui.js";
+import { button, hasAgents, hintText, iconButton, label, loadAgents, oneLine, pill, prCells } from "./ui.js";
 import { deleteCanvas, listCanvases, openCanvas } from "./canvases.js";
 import { NewCanvas } from "./newcanvas.js";
 import { CLICK_MS, SHOW, clickAction, clicked, openClick } from "./notices.js";
 import { readProcesses } from "./procs.js";
 import { processSection } from "./procview.js";
 import { CALL_MS, GONE, Queue, plain, stepsWhile } from "./queue.js";
+import { drawTextarea, isDead, textIn } from "./textstate.js";
 import { Steps } from "./steps.js";
 import { SEND_GRACE_MS } from "./turn.js";
 import { MOD, sharedKey } from "./modname.js";
@@ -478,6 +479,7 @@ function startRunner(cx, view) {
   }, { owner: null });
 }
 
+const ASK_HINT = "What should the workflow do?";
 const RUN_WORDS = { running: "running", needs: "needs you", done: "done", stopped: "stopped" };
 
 export default class AgentFlows extends View {
@@ -556,7 +558,7 @@ export default class AgentFlows extends View {
    * a view's loop waits on; that wait never ends, and the loop with its own check of the runner stops there. The newest
    * such task of a view is the one that goes on. The time by which its own timer was late does not count as time that the
    * loop took: the app was paused, as in a sleep of the Mac, or its timers were slow. It also counts the time that a
-   * send of the pilot's cards waits, for a hidden view too (see sending.js).
+   * send of the pilot's cards waits, for a hidden view too (see sending.js), and tends the text fields (tendFields).
    */
   async watchRunner(cx) {
     const watch = (this.watch = { beat: Date.now() });
@@ -569,6 +571,23 @@ export default class AgentFlows extends View {
       this.editor.pilot.countSend(now);
       keepRunner(cx, this);
       this.keepLoop(cx);
+      this.tendFields(cx);
+    }
+  }
+
+  /**
+   * Makes the canvas's reply fields, and makes each text state that Herdr released again. Only watchRunner calls it: a
+   * pass can go on inside a call of another view, whose close would then release the states made in it (see
+   * textstate.js). An error shows once in the list of problems.
+   */
+  tendFields(cx) {
+    try {
+      const asked = this.tendAsk();
+      if (this.editor.tendFields() || asked) cx.notify();
+      this.fieldError = "";
+    } catch (e) {
+      if (e.message !== this.fieldError) runner?.problem(`${this.canvas ?? "Agent Flows tab"}: ${e.message}`);
+      this.fieldError = e.message;
     }
   }
 
@@ -651,7 +670,6 @@ export default class AgentFlows extends View {
     this.editor.prepare();
     if (this.followAsk(cx)) cx.notify();
     if (this.canvas) this.shareCanvas();
-    if (this.canvas && this.editor.syncReplies()) cx.notify();
     if (this.first) await on(this.firstLoad(cx, on, live, limit));
     if (!this.shown()) {
       if (this.canvas && tick % 2 === 0) await on(this.watchHidden(on, live, limit).catch(() => {}));
@@ -998,13 +1016,31 @@ export default class AgentFlows extends View {
 
 
 
+  /**
+   * Makes the text fields of dialog `d` again that Herdr released, in a task, as render may make no text state. A dialog
+   * has no loop of passes, so its draw asks for it. One task at a time: a draw while it runs starts no other.
+   */
+  mendDialog(d, cx) {
+    if (this.mending === d) return;
+    this.mending = d;
+    cx.spawn(async (cx) => {
+      try {
+        await cx.sleep(0);
+        if (!this.closed && d.fields.mend().length) cx.notify();
+      } finally {
+        this.mending = null;
+      }
+    });
+  }
+
   /** Draws the view. Each draw also checks this view's loop, for when both the loop and its watch stopped. */
   render(cx) {
     const t = theme();
-    if (this.settings) return this.settings.render(t);
-    if (this.chat) return this.chat.render(t);
-    if (this.nodeDialog) return this.nodeDialog.render(t);
-    if (this.creating) return this.creating.render(t);
+    const dialog = this.settings ?? this.chat ?? this.nodeDialog ?? this.creating;
+    if (dialog) {
+      if (dialog.fields?.dead().length) this.mendDialog(dialog, cx);
+      return dialog.render(t);
+    }
     if (this.loop) this.keepLoop(cx);
     if (this.canvas) {
       this.followShared(cx);
@@ -1176,15 +1212,33 @@ export default class AgentFlows extends View {
 
   /** Opens the Run dialog for a workflow of the canvas; with no request, the dialog asks which one. */
   askRun(slug, request) {
+    this.runAsk = { slug, request, text: this.newAsk(), where: "worktree", error: "" };
+  }
+
+  /** The text state of the Run dialog's request, with `typed`, in the place of the last one. */
+  newAsk(typed = "") {
     this.lastAsk?.release();
-    const text = this.lastAsk = TextareaState.new({ placeholder: "What should the workflow do?", rows: 3 });
-    text.on("change", (_e, cx) => cx.notify());
-    this.runAsk = { slug, request, text, where: "worktree", error: "" };
+    const text = this.lastAsk = TextareaState.new({ placeholder: ASK_HINT, rows: 3 });
+    if (typed) text.set_value(typed);
+    text.on("change", (_e, cx) => {
+      const typed = this.runAsk?.text === text ? textIn(text, null) : null;
+      if (typed === null) return;
+      this.runAsk.typed = typed;
+      cx.notify();
+    });
+    return text;
+  }
+
+  /** Makes the open Run dialog's request field again when Herdr released it, with its text; true when it did. */
+  tendAsk() {
+    if (!this.runAsk || !isDead(this.runAsk.text)) return false;
+    this.runAsk.text = this.newAsk(this.runAsk.typed);
+    return true;
   }
 
   /** The request typed in the Run dialog, as the run gets it: its branch in the dialog and in the runner is the same. */
   askedText() {
-    return this.runAsk.text.value().trim();
+    return textIn(this.runAsk.text).trim();
   }
 
   /** The canvas folder's run that is still going, if one works there. */
@@ -1217,7 +1271,7 @@ export default class AgentFlows extends View {
         .children(flows.map((x) => pill(`run-pick-${x.request}`, x.title, x.request === a.request, (_e, cx) => { a.request = x.request; cx.notify(); }))));
     }
     box.child(label("Request"))
-      .child(div().rounded(6).border(1).border_color(t.border).p(8).text_size(13).child(Textarea.new(a.text)))
+      .child(div().rounded(6).border(1).border_color(t.border).p(8).text_size(13).child(drawTextarea(a.text, () => hintText(ASK_HINT))))
       .child(label("Where its agents work"))
       .child(choice("run-in-worktree", a.where === "worktree", "A new worktree", branchOf(this.askedText(), runner?.nextNumber() ?? 1), "Its own copy of the repository. Runs at the same time do not touch each other.", false, "worktree"))
       .child(choice("run-in-folder", a.where === "folder", own ? "The workflow's folder" : "The canvas folder", place ?? "", busy ? `Run #${busy.number} works there now. One run at a time can use it.` : "Your files directly, on their branch. One run at a time can use it.", Boolean(busy), "folder"));
@@ -1232,6 +1286,7 @@ export default class AgentFlows extends View {
 
   startRun(cx) {
     const a = this.runAsk;
+    if (isDead(a.text)) return;
     a.error = "";
     const req = { canvas: a.slug, request: a.request, text: this.askedText(), where: a.where };
     runner.start(req).then(

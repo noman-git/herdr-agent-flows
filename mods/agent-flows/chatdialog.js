@@ -11,6 +11,7 @@ import { runtimeOf } from "./runtimes.js";
 import { chatClosed, chatKey, chatOpened, endedWords } from "./chat.js";
 import { agentIcon, button, field, iconButton, oneLine } from "./ui.js";
 import { dialogClosed } from "./dialogs.js";
+import { TextFields } from "./textstate.js";
 import { MOD, sharedKey } from "./modname.js";
 
 /**
@@ -78,6 +79,8 @@ export class ChatHead {
     this.spec = spec;
     this.overlay = overlay;
     this.note = null;
+    this.noteHint = `New instructions for the ${spec.title}`;
+    this.fields = new TextFields(this);
   }
 
   /**
@@ -87,9 +90,7 @@ export class ChatHead {
   init(_cx) {
     if (this.spec.terminal) chatOpened(this.overlay, this.spec.terminal, keyOf(this.spec));
     if (this.spec.gone === "session") {
-      this.note = InputState.new({ placeholder: `New instructions for the ${this.spec.title}` });
-      this.note.on("change", (_e, cx) => cx.notify());
-      this.note.on("submit", () => this.continueRun());
+      this.fields.add("note", () => InputState.new({ placeholder: this.noteHint }), { change: (_text, cx) => cx.notify(), submit: () => this.continueRun() });
     }
   }
 
@@ -100,7 +101,7 @@ export class ChatHead {
    */
   release() {
     chatClosed(this.overlay);
-    this.note?.release();
+    this.fields.release();
     if (this.closed) return;
     this.closed = true;
     dialogClosed(this.spec.canvas, this.next, this.spec.pilot ? { pilot: this.spec.terminal, visible: appWindow()?.visible === true } : null);
@@ -116,8 +117,11 @@ export class ChatHead {
     this.close();
   }
 
+  /** The new instructions, or "" when there is no field for them or Herdr released it. */
+  noteText() { return (this.note && this.fields.read("note")?.trim()) ?? ""; }
+
   continueRun() {
-    const text = this.note?.value().trim();
+    const text = this.noteText();
     if (text) this.ask("continue", { text });
   }
 
@@ -167,8 +171,8 @@ export class ChatHead {
       body.child(title(`${s.title}'s session is gone`))
         .child(p("Claude Code deletes a session some days after its last change (cleanupPeriodDays in its settings, 30 by default), so this chat cannot open again."))
         .child(p(`The run's ${s.branch ? `branch ${s.branch}, its ` : ""}briefs and reports are still there. Give the ${s.title} new instructions to start a new agent with a new brief.`))
-        .child(field("chat-gone-note", this.note, { height: 36 }).flex_none());
-      row.child(button("chat-gone-continue", `Continue at ${s.title}`, () => this.continueRun(), { solid: true, disabled: !this.note?.value().trim() }));
+        .child(field("chat-gone-note", this.note, { height: 36, hint: this.fields.last("note") || this.noteHint }).flex_none());
+      row.child(button("chat-gone-continue", `Continue at ${s.title}`, () => this.continueRun(), { solid: true, disabled: !this.noteText() }));
     } else if (s.where === "folder") {
       body.child(title(`Run #${s.number}'s folder is gone`))
         .child(p(`${s.worktree} is not there, and the session opens only in its own folder.`));

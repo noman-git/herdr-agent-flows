@@ -4,14 +4,15 @@
 // takes them back. A drop-down shows its list under its row. The agent icons are Herdr's own (knownAgents, in ui.js).
 
 import { div, image, svg } from "gpui-kit";
-import { Input, InputState, Textarea, TextareaState, h_flex, v_flex } from "gpui-base";
+import { InputState, TextareaState, h_flex, v_flex } from "gpui-base";
 import { closeOverlay, openOverlay, setShared, theme } from "herdr";
 import { LIMITS, LOOP_MODES, PORT_TYPES, refOf } from "./flow.js";
 import { RUNTIMES, effortsFor, permissionsOf, runtimeOf } from "./runtimes.js";
 import { CHOICES, labelOf } from "./fields.js";
 import { TEMPLATES } from "./templates.js";
 import { foundBase, gitPlace } from "./runner.js";
-import { agentIcon, agentRow, button, gitWarning, iconButton, loadAgents, tint } from "./ui.js";
+import { agentIcon, agentRow, button, gitWarning, hintText, iconButton, loadAgents, tint } from "./ui.js";
+import { TextFields, drawInput, drawTextarea } from "./textstate.js";
 import { dialogClosed } from "./dialogs.js";
 import { MOD, sharedKey } from "./modname.js";
 
@@ -64,53 +65,51 @@ export class Settings {
     if (spec.runScope) this.v.scope = this.v.scope || spec.runScope.defaultScope || "run";
     this.menu = null;
     this.loaded = false;
+    /** The dialog's text states by key, and what makes them again when Herdr released one (see textstate.js). */
+    this.f = {};
+    this.fields = new TextFields(this.f);
+    this.hints = {};
   }
 
   init(cx) {
     const v = this.v;
-    const input = (value, placeholder, apply) => {
-      const s = InputState.new({ placeholder });
-      s.set_value(value ?? "");
-      s.on("change", (_e, cx) => { apply(s.value()); cx.notify(); });
-      return s;
+    const add = (key, placeholder, make, value, apply, on = {}) => {
+      this.hints[key] = placeholder;
+      this.fields.add(key, make, { ...on, change: (text, cx) => { apply(text, cx); cx.notify(); } }, value);
     };
-    const area = (value, placeholder, rows, apply) => {
-      const s = TextareaState.new({ placeholder, value: value ?? "", rows });
+    const input = (key, value, placeholder, apply, on) => add(key, placeholder, () => InputState.new({ placeholder }), value, apply, on);
+    const area = (key, value, placeholder, rows, apply) => add(key, placeholder, (text) => {
+      const s = TextareaState.new({ placeholder, value: text, rows });
       s.set_auto_grow(rows, rows * 3);
-      s.on("change", (_e, cx) => { apply(s.value()); cx.notify(); });
       return s;
-    };
-    this.f = {};
+    }, value, apply);
     const k = this.spec.kind;
     if (k === "node") {
-      this.f.title = input(v.title, this.spec.defaultTitle ?? "Title", (x) => { v.title = x; });
-      if ("folder" in v) this.f.folder = input(v.folder, "The canvas folder", (x) => { v.folder = x.trim(); });
+      input("title", v.title, this.spec.defaultTitle ?? "Title", (x) => { v.title = x; });
+      if ("folder" in v) input("folder", v.folder, "The canvas folder", (x) => { v.folder = x.trim(); });
       if (this.spec.agent) {
-        this.f.model = input(v.model, "Default model", (x) => { v.model = x.trim(); this.fit(); });
-        this.f.tool = input("", "Add a tool or MCP server", () => {});
-        this.f.tool.on("submit", (_e, cx) => this.addTool(cx));
-        this.f.instructions = area(v.instructions, "Added after the template's instructions", 4, (x) => { v.instructions = x; });
+        input("model", v.model, "Default model", (x) => { v.model = x.trim(); this.fit(); });
+        input("tool", "", "Add a tool or MCP server", () => {}, { submit: (_e, cx) => this.addTool(cx) });
+        area("instructions", v.instructions, "Added after the template's instructions", 4, (x) => { v.instructions = x; });
       }
     } else if (k === "wire") {
-      this.f.name = input(v.name, "Name", (x) => { v.name = x.trim(); });
-      this.f.send = area(v.send, "What the sender puts on this wire", 3, (x) => { v.send = x; });
-      this.f.when = input(v.when, "the condition, in words", (x) => { v.when = x; });
-      this.f.use = area(v.use, "What the receiver does with it", 3, (x) => { v.use = x; });
-      this.f.max = input(String(v.loop?.max ?? 3), "3", (x) => { const n = Number.parseInt(x, 10); if (v.loop && Number.isInteger(n)) v.loop.max = Math.max(1, Math.min(LIMITS.loop, n)); });
+      input("name", v.name, "Name", (x) => { v.name = x.trim(); });
+      area("send", v.send, "What the sender puts on this wire", 3, (x) => { v.send = x; });
+      input("when", v.when, "the condition, in words", (x) => { v.when = x; });
+      area("use", v.use, "What the receiver does with it", 3, (x) => { v.use = x; });
+      input("max", String(v.loop?.max ?? 3), "3", (x) => { const n = Number.parseInt(x, 10); if (v.loop && Number.isInteger(n)) v.loop.max = Math.max(1, Math.min(LIMITS.loop, n)); });
       this.custom = Boolean(v.when);
     } else if (k === "pilot") {
-      this.f.model = input(v.model, "Default model", (x) => { v.model = x.trim(); this.fit(); });
-      this.f.instructions = area(v.instructions, "Added to the pilot's brief", 4, (x) => { v.instructions = x; });
+      input("model", v.model, "Default model", (x) => { v.model = x.trim(); this.fit(); });
+      area("instructions", v.instructions, "Added to the pilot's brief", 4, (x) => { v.instructions = x; });
     } else if (k === "canvas") {
-      this.f.name = input(v.name, "Canvas name", (x) => { v.name = x; });
-      this.f.description = area(v.description, "What it is for", 2, (x) => { v.description = x; });
-      this.f.folder = InputState.new({ placeholder: "The folder its agents work in" });
-      this.f.folder.set_value(v.folder ?? "");
-      this.f.folder.on("change", (_e, cx) => { v.folder = this.f.folder.value().trim(); this.lookFolder(cx, FOLDER_WAIT_MS, true); cx.notify(); });
+      input("name", v.name, "Canvas name", (x) => { v.name = x; });
+      area("description", v.description, "What it is for", 2, (x) => { v.description = x; });
+      input("folder", v.folder, "The folder its agents work in", (x, cx) => { v.folder = x.trim(); this.lookFolder(cx, FOLDER_WAIT_MS, true); });
       this.lookFolder(cx, 0, false);
     }
     if ("base" in v) {
-      this.f.base = this.baseState(v.base);
+      this.addBase(v.base);
       if (!(k === "node" && this.spec.canvasBase)) {
         cx.spawn(async (cx) => {
           this.found = this.spec.baseFolder ? await foundBase(this.spec.baseFolder).catch(() => null) : { why: "no-folder" };
@@ -128,19 +127,17 @@ export class Settings {
     }
   }
 
-  /** The state of "Runs start from", with the hint baseHint gives now: Herdr sets a placeholder only when it makes a state. */
-  baseState(value) {
-    const s = InputState.new({ placeholder: baseHint(this.spec.kind, this.found, this.spec.canvasBase) });
-    s.set_value(value ?? "");
-    s.on("change", (_e, cx) => { this.v.base = s.value().trim(); cx.notify(); });
-    return s;
+  /** Makes "Runs start from", with the hint baseHint gives now: Herdr sets a placeholder only when it makes a state. */
+  addBase(value) {
+    const make = () => InputState.new({ placeholder: this.hints.base = baseHint(this.spec.kind, this.found, this.spec.canvasBase) });
+    this.fields.add("base", make, { change: (text, cx) => { this.v.base = text.trim(); cx.notify(); } }, value);
   }
 
   /** Makes "Runs start from" again with the hint for `this.found`, while it is empty: a typed value keeps its state. */
   newHint() {
     const old = this.f.base;
-    if (old && !old.value()) {
-      this.f.base = this.baseState("");
+    if (old && this.fields.read("base") === "") {
+      this.addBase("");
       old.release();
     }
   }
@@ -170,7 +167,7 @@ export class Settings {
 
   /** Puts `folder` in the canvas's Folder box, from a pill under it, and checks it. */
   pickFolder(folder, cx) {
-    this.f.folder.set_value(folder);
+    this.fields.set("folder", folder);
     this.v.folder = folder;
     this.lookFolder(cx, 0, true);
     cx.notify();
@@ -179,7 +176,7 @@ export class Settings {
   /** The "Runs start from" field: its box, its note, and a line when the text is not a branch name. */
   baseField(t) {
     const typed = String(this.v.base ?? "").trim();
-    return v_flex().gap(6).child(this.label(t, labelOf(this.spec.kind, "base"))).child(this.box(t, Input.new(this.f.base)))
+    return v_flex().gap(6).child(this.label(t, labelOf(this.spec.kind, "base"))).child(this.box(t, this.draw("base")))
       .child(div().text_size(12).text_color(t.muted).child(BASE_NOTE[this.spec.kind]))
       .when(Boolean(typed) && !refOf(typed), (x) => x.child(div().text_size(12).text_color(t.blocked).child(`${typed} is not a branch name, so Save leaves the field empty.`)));
   }
@@ -192,9 +189,10 @@ export class Settings {
   }
 
   addTool(cx) {
-    const name = this.f.tool.value().trim();
+    const name = this.fields.read("tool")?.trim();
+    if (name === undefined) return;
     if (name && !this.v.tools.includes(name)) this.v.tools.push(name);
-    this.f.tool.set_value("");
+    this.fields.set("tool", "");
     cx.notify();
   }
 
@@ -203,8 +201,8 @@ export class Settings {
    * of an output (open-wire) opens the wire's settings next.
    */
   release() {
-    for (const s of Object.values(this.f ?? {})) s.release();
-    this.f = {};
+    this.fields.release();
+    for (const key of Object.keys(this.f)) delete this.f[key];
     if (this.closed) return;
     this.closed = true;
     dialogClosed(this.spec.canvas, this.action === "open-wire");
@@ -236,8 +234,13 @@ export class Settings {
     return h_flex().h(height).px(10).gap(8).items_center().rounded(8).border(1).border_color(focus ? t.foreground : t.border).bg(t.background).text_size(13).min_w(0).child(child);
   }
 
-  area(t, state, height) {
-    return div().min_h(height).rounded(8).border(1).border_color(t.border).bg(t.background).px(10).py(8).text_size(12.5).overflow_hidden().child(Textarea.new(state));
+  /** Herdr's field `key`, or its last text or hint while Herdr has released it. */
+  draw(key) { return drawInput(this.f[key], () => this.hint(key)); }
+
+  hint(key) { return hintText(this.fields.last(key) || this.hints[key]); }
+
+  area(t, key, height) {
+    return div().min_h(height).rounded(8).border(1).border_color(t.border).bg(t.background).px(10).py(8).text_size(12.5).overflow_hidden().child(drawTextarea(this.f[key], () => this.hint(key)));
   }
 
   /** A drop-down's button: the value with its lead and note, and a caret; a click opens its list under the row. */
@@ -334,7 +337,7 @@ export class Settings {
     let lead, title, sub;
     if (s.kind === "node") {
       lead = s.agent ? tile(this.logo(t, this.v.runtime, 20), t.hover) : tile(div().text_size(10.5).font_weight(700).child(s.badge ?? "··"), t.hover);
-      title = div().w_full().text_size(15).font_weight(600).child(Input.new(this.f.title));
+      title = div().w_full().text_size(15).font_weight(600).child(this.draw("title"));
       sub = s.subtitle;
     } else if (s.kind === "wire") {
       lead = tile(div().text_size(16).text_color(s.loop ? t.blocked : t.muted).child(s.loop ? "↻" : "⟷"), s.loop ? tint(t.blocked, "2e") : t.hover);
@@ -385,13 +388,13 @@ export class Settings {
       menus.template = () => this.list(t, "template", Object.entries(TEMPLATES).map(([id, tp]) => ({ id, text: tp.title })), v.template, (id) => { v.template = id; });
     }
     cells.push({ label: this.label(t, labelOf(this.spec.kind === "pilot" ? "pilot" : "node", "runtime")), menu: "agent", el: this.dropdown(t, "agent", this.logo(t, v.runtime), rt.name, "") });
-    menus.agent = () => this.list(t, "agent", RUNTIMES.map((r) => ({ id: r.id, text: r.name, lead: this.logo(t, r.id, 18), note: this.loaded && !installed(r) ? "not installed" : "" })), rt.id, (id) => { v.runtime = id; if (v.model && !runtimeOf(id).models.includes(v.model)) { v.model = ""; this.f.model.set_value(""); } this.fit(); });
+    menus.agent = () => this.list(t, "agent", RUNTIMES.map((r) => ({ id: r.id, text: r.name, lead: this.logo(t, r.id, 18), note: this.loaded && !installed(r) ? "not installed" : "" })), rt.id, (id) => { v.runtime = id; if (v.model && !runtimeOf(id).models.includes(v.model)) { v.model = ""; this.fields.set("model", ""); } this.fit(); });
     const model = h_flex().h(36).pl(10).gap(4).items_center().rounded(8).border(1).border_color(this.menu === "model" ? t.foreground : t.border).bg(t.background).text_size(13).min_w(0)
-      .child(div().flex_1().min_w(0).child(Input.new(this.f.model)))
+      .child(div().flex_1().min_w(0).child(this.draw("model")))
       .child(h_flex().id("dd-model").w(30).h(34).flex_none().items_center().justify_center().text_color(t.muted).cursor_pointer().child(this.menu === "model" ? "▴" : "▾")
         .on_click((_e, cx) => { this.menu = this.menu === "model" ? null : "model"; cx.notify(); }));
     cells.push({ label: this.label(t, labelOf(this.spec.kind === "pilot" ? "pilot" : "node", "model")), menu: "model", el: model });
-    menus.model = () => this.list(t, "model", [{ id: "", text: "default", note: "the agent's own" }, ...rt.models.map((m) => ({ id: m, text: m }))], v.model || "", (id) => { v.model = id; this.f.model.set_value(id); this.fit(); });
+    menus.model = () => this.list(t, "model", [{ id: "", text: "default", note: "the agent's own" }, ...rt.models.map((m) => ({ id: m, text: m }))], v.model || "", (id) => { v.model = id; this.fields.set("model", id); this.fit(); });
     const out = [this.row(t, cells, menus)];
     const levels = effortsFor(rt.id, v.model);
     const perms = permissionsOf(rt.id);
@@ -434,7 +437,7 @@ export class Settings {
         .child(h_flex().gap(6).flex_wrap().items_center()
           .children(v.tools.map((x, i) => h_flex().id(`tool-${i}`).h(26).pl(9).pr(6).gap(6).items_center().rounded(13).border(1).border_color(t.border).bg(t.hover).text_size(12).child(x)
             .child(div().id(`tool-x-${i}`).text_color(t.muted).cursor_pointer().child("✕").on_click((_e, cx) => { v.tools.splice(i, 1); cx.notify(); }))))
-          .child(div().w(220).child(this.box(t, Input.new(this.f.tool), { height: 28 })))));
+          .child(div().w(220).child(this.box(t, this.draw("tool"), { height: 28 })))));
       out.push(this.section(t, "Instructions"));
       const tpl = TEMPLATES[v.template]?.instructions ?? "";
       if (tpl) {
@@ -447,10 +450,10 @@ export class Settings {
             .when(long, (x) => x.child(div().id("tpl-more").text_color(t.foreground).cursor_pointer().child(this.allTemplate ? "Show less" : `Show all (${lines.length} lines)`)
               .on_click((_e, cx) => { this.allTemplate = !this.allTemplate; cx.notify(); })))));
       }
-      out.push(v_flex().gap(6).child(this.label(t, tpl ? labelOf("node", "instructions") : "Instructions")).child(this.area(t, this.f.instructions, 84)));
+      out.push(v_flex().gap(6).child(this.label(t, tpl ? labelOf("node", "instructions") : "Instructions")).child(this.area(t, "instructions", 84)));
     }
     if (this.f.folder) {
-      out.push(v_flex().gap(6).child(this.label(t, labelOf("node", "folder"))).child(this.box(t, Input.new(this.f.folder)))
+      out.push(v_flex().gap(6).child(this.label(t, labelOf("node", "folder"))).child(this.box(t, this.draw("folder")))
         .child(div().text_size(12).text_color(t.muted).child("Empty: the canvas folder. Name a worktree of the canvas's repo when this workflow works there.")));
     }
     if (this.f.base) out.push(this.baseField(t));
@@ -483,23 +486,23 @@ export class Settings {
     const type = s.lockedType
       ? this.dropdown(t, "type", null, v.type, `· from the ${s.fromTitle} template`, { locked: true })
       : this.dropdown(t, "type", null, v.type, "");
-    out.push(this.row(t, [{ label: this.label(t, labelOf("wire", "name")), el: this.box(t, Input.new(this.f.name)) }, { menu: s.lockedType ? null : "type", label: this.label(t, labelOf("wire", "type")), el: type }],
+    out.push(this.row(t, [{ label: this.label(t, labelOf("wire", "name")), el: this.box(t, this.draw("name")) }, { menu: s.lockedType ? null : "type", label: this.label(t, labelOf("wire", "type")), el: type }],
       { type: () => this.list(t, "type", PORT_TYPES.map((x) => ({ id: x, text: x })), v.type, (id) => { v.type = id; }) }));
-    if (s.fromAgent) out.push(v_flex().gap(6).child(this.label(t, labelOf("wire", "send"), `added to the ${s.fromTitle}'s instructions`)).child(this.area(t, this.f.send, 64)));
+    if (s.fromAgent) out.push(v_flex().gap(6).child(this.label(t, labelOf("wire", "send"), `added to the ${s.fromTitle}'s instructions`)).child(this.area(t, "send", 64)));
     if (s.fromAgent) {
       out.push(v_flex().gap(4).child(this.label(t, labelOf("wire", "when")))
         .child(h_flex().gap(22).items_center()
           .child(this.radio(t, "always", "Always", !this.custom, () => { this.custom = false; v.when = ""; }))
-          .child(this.radio(t, "custom", "Custom", this.custom, () => { this.custom = true; v.when = this.f.when.value(); },
+          .child(this.radio(t, "custom", "Custom", this.custom, () => { this.custom = true; v.when = this.fields.last("when"); },
             h_flex().w(360).h(32).px(10).gap(6).items_center().rounded(8).border(1).border_color(t.border).bg(t.background).text_size(13).opacity(this.custom ? 1 : 0.5)
               .child(div().flex_none().text_color(t.muted).child("Only when"))
-              .child(div().flex_1().min_w(0).child(Input.new(this.f.when)))))));
+              .child(div().flex_1().min_w(0).child(this.draw("when")))))));
     }
     if (s.loop) {
       const mode = v.loop?.mode ?? "variable";
       const count = h_flex().h(32).items_center().rounded(7).border(1).border_color(t.foreground)
         .child(h_flex().id("loop-less").w(30).h_full().items_center().justify_center().text_color(t.muted).cursor_pointer().child("−").on_click((_e, cx) => this.step(-1, cx)))
-        .child(div().w(40).h_full().border_l(1).border_r(1).border_color(t.border).flex().items_center().justify_center().child(Input.new(this.f.max)))
+        .child(div().w(40).h_full().border_l(1).border_r(1).border_color(t.border).flex().items_center().justify_center().child(this.draw("max")))
         .child(h_flex().id("loop-more").w(30).h_full().items_center().justify_center().text_color(t.muted).cursor_pointer().child("+").on_click((_e, cx) => this.step(1, cx)));
       out.push(v_flex().gap(4).child(this.label(t, labelOf("wire", "loop")))
         .child(h_flex().gap(22).items_center()
@@ -511,7 +514,7 @@ export class Settings {
           ? `Runs ${times(v.loop?.max ?? 3)}, also when the condition stops holding before that.`
           : `Runs again while the condition holds, ${times(v.loop?.max ?? 3)} at most.`)));
     }
-    if (s.toAgent) out.push(v_flex().gap(6).child(this.label(t, labelOf("wire", "use"), `added to the ${s.toTitle}'s instructions`)).child(this.area(t, this.f.use, 64)));
+    if (s.toAgent) out.push(v_flex().gap(6).child(this.label(t, labelOf("wire", "use"), `added to the ${s.toTitle}'s instructions`)).child(this.area(t, "use", 64)));
     return out;
   }
 
@@ -519,7 +522,7 @@ export class Settings {
     const v = this.v;
     v.loop = { ...(v.loop ?? { mode: "variable", max: 3 }) };
     v.loop.max = Math.max(1, Math.min(LIMITS.loop, (v.loop.max ?? 3) + by));
-    this.f.max.set_value(String(v.loop.max));
+    this.fields.set("max", String(v.loop.max));
     cx.notify();
   }
 
@@ -529,7 +532,7 @@ export class Settings {
       .child(h_flex().gap(10).items_center()
         .child(div().flex_1().text_size(12.5).text_color(t.muted).child(this.spec.chat ?? "Not started"))
         .child(button("pilot-new-chat", "Start a new chat", () => this.close("new-chat")))));
-    out.push(v_flex().gap(6).child(this.label(t, labelOf("pilot", "instructions"))).child(this.area(t, this.f.instructions, 84)));
+    out.push(v_flex().gap(6).child(this.label(t, labelOf("pilot", "instructions"))).child(this.area(t, "instructions", 84)));
     out.push(div().px(12).py(10).rounded(8).bg(tint(t.accent ?? t.foreground, "14")).border(1).border_color(tint(t.accent ?? t.foreground, "40")).text_size(12)
       .child("A new agent, model or effort starts with your next message. A switch back to Claude Code opens the same chat."));
     return out;
@@ -543,9 +546,9 @@ export class Settings {
 
   canvasBody(t) {
     return [
-      this.row(t, [{ label: this.label(t, labelOf("canvas", "name")), el: this.box(t, Input.new(this.f.name)) }, { label: this.label(t, labelOf("canvas", "space")), el: this.box(t, div().text_color(t.muted).child(this.spec.space ?? "None: a template")) }]),
-      v_flex().gap(6).child(this.label(t, labelOf("canvas", "description"))).child(this.area(t, this.f.description, 60)),
-      v_flex().gap(6).child(this.label(t, labelOf("canvas", "folder"))).child(this.box(t, Input.new(this.f.folder)))
+      this.row(t, [{ label: this.label(t, labelOf("canvas", "name")), el: this.box(t, this.draw("name")) }, { label: this.label(t, labelOf("canvas", "space")), el: this.box(t, div().text_color(t.muted).child(this.spec.space ?? "None: a template")) }]),
+      v_flex().gap(6).child(this.label(t, labelOf("canvas", "description"))).child(this.area(t, "description", 60)),
+      v_flex().gap(6).child(this.label(t, labelOf("canvas", "folder"))).child(this.box(t, this.draw("folder")))
         .child(this.notGit()
           ? gitWarning(t, "settings-git", this.v.folder, this.place.place, (folder, cx) => this.pickFolder(folder, cx))
           : div().text_size(12).text_color(t.muted).child("Where the canvas's agents work: a folder in a git repository when runs use worktrees.")),
