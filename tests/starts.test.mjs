@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { callsOf, shared } from "herdr";
 import { CANCELED, STOPPED, cancelArgv, claimPath, guardOf, guarded, isClaimPath, isTaken, isTryTab, parseClaim, tryTab } from "../mods/agent-flows/starts.js";
 import { NOTES_KEPT } from "../mods/agent-flows/runner.js";
-import { REVIVE, apply, takesStart } from "../mods/agent-flows/run.js";
+import { apply, takesStart } from "../mods/agent-flows/run.js";
 import { DATA, WT, startWorld } from "./support/startworld.mjs";
 
 const REPORT = { pr: "https://github.com/acme/api/pull/7" };
@@ -458,7 +458,7 @@ test("a run saved by an older build, whose agent never got a terminal, still end
   assert.match(w.node().problem, /terminal ended before it wrote a report/);
 });
 
-test("the agent's terminal is closed after it started: the carry-on round is as before", async (t) => {
+test("the agent's terminal is closed by hand after it started: no agent starts and the node needs you", async (t) => {
   const w = await ready(t);
   w.approve();
   await w.advance(10000);
@@ -468,9 +468,9 @@ test("the agent's terminal is closed after it started: the carry-on round is as 
   w.kill(gone);
   host.hc = async (args) => (args[0] === "wait" || (args[0] === "get" && args.includes(gone)) ? { code: 0, stdout: JSON.stringify({ address: gone, state: "exited", reason: "killed" }), stderr: "" } : real(args));
   await w.advance(20000);
-  assert.equal(w.node().round, 2);
-  assert.ok(w.files.get(`${WT}/.agent-flows/14/builder-2.md`).includes(REVIVE));
-  assert.equal(w.agents.length, 2);
+  assert.equal(w.node().round, 1);
+  assert.equal(w.node().state, "needs");
+  assert.equal(w.agents.length, 1);
 });
 
 // runner-problems.json.

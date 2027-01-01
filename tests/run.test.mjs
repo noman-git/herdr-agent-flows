@@ -612,18 +612,22 @@ test("Ask for the report asks the agent for the report of its round, with the wi
   assert.equal(reportAsk(run, "planner"), 'If your work is done, write your report now: the file /wt/acme-api/af-14/.agent-flows/14/planner-1.json, with the wire "plan", as the section "When you finish" of your brief says. If it is not done, say what is left.');
 });
 
-test("an agent whose terminal was killed starts again once in its own chat, and a second kill needs you", async () => {
+test("an agent that the runner ended starts again once in its own chat; one that a person killed needs you", async () => {
   const { REVIVE } = await import("../mods/agent-flows/run.js");
-  let { run, effects } = play(fresh(), [{ type: "start" }, { type: "started", node: "planner", terminal: "t1" }, { type: "status", node: "planner", status: "working" }, { type: "ended", node: "planner", killed: true }]);
-  assert.ok(effects.find((f) => f.kind === "read-report")?.killed);
-  ({ run, effects } = play(run, [{ type: "report", node: "planner", report: null, ended: true, killed: true }]));
+  let { run, effects } = play(fresh(), [{ type: "start" }, { type: "started", node: "planner", terminal: "t1" }, { type: "status", node: "planner", status: "working" }]);
+  const over = [{ type: "ended", node: "planner" }, { type: "report", node: "planner", report: null, ended: true }];
+  const byHand = play(run, over).run;
+  assert.equal(byHand.nodes.planner.state, "needs", "a person ended it, so nothing starts");
+  assert.equal(byHand.nodes.planner.round, 1);
+  assert.match(byHand.nodes.planner.problem, /terminal ended before it wrote a report/);
+  ({ run, effects } = play(run, [{ type: "agent-ended", node: "planner" }, ...over]));
   assert.equal(run.nodes.planner.state, "working");
   assert.equal(run.nodes.planner.round, 2);
   assert.equal(run.status, "running");
   const brief = effects.find((f) => f.kind === "write");
   assert.ok(brief.text.includes(REVIVE), "the new round's brief says to carry on");
   assert.ok(effects.some((f) => f.kind === "send" && f.node === "planner"), "the runner types the brief line, which starts the agent again when its terminal is gone");
-  ({ run } = play(run, [{ type: "ended", node: "planner", killed: true }, { type: "report", node: "planner", report: null, ended: true, killed: true }]));
+  ({ run } = play(run, over));
   assert.equal(run.nodes.planner.state, "needs");
   assert.match(run.nodes.planner.problem, /terminal ended before it wrote a report/);
 });
@@ -1093,13 +1097,13 @@ test("an input that goes into the chat of a working round is handled by that rou
   assert.match(section(next, "Earlier inputs"), /### plan, from the Approval, handled in round 1/);
 });
 
-test("a round that is started again after its terminal was killed keeps its inputs as the work", () => {
+test("a round that is started again after the runner ended its agent keeps its inputs as the work", () => {
   let { run, effects } = play(fresh(), [
     { type: "start" }, { type: "started", node: "planner", terminal: "t1" }, ...finish("planner", { plan: ".plans/burst-limits.md" }),
     { type: "approve", node: "ok" }, { type: "started", node: "builder", terminal: "t2" }, ...finish("builder", { pr: PR }),
     { type: "started", node: "verifier", terminal: "t3" }, ...finish("verifier", { changes: ["Add a test for 429"] }),
-    { type: "status", node: "builder", status: "working" }, { type: "ended", node: "builder", killed: true },
-    { type: "report", node: "builder", report: null, ended: true, killed: true },
+    { type: "status", node: "builder", status: "working" }, { type: "agent-ended", node: "builder" }, { type: "ended", node: "builder" },
+    { type: "report", node: "builder", report: null, ended: true },
   ]);
   assert.equal(run.nodes.builder.round, 3);
   assert.match(section(briefOf(effects, "builder-3.md"), "Input for this round"), /1\. Add a test for 429/);
@@ -1296,6 +1300,7 @@ test("each notification names its run and the node to show, with its text, sound
     [resting().run, [report({ report: { plan: "" } })], "planner", "Planner's report has a problem.", "warning", "blocked"],
     [play(fresh(), [{ type: "start" }]).run, [{ type: "unstarted", node: "planner", operation: "opening its tab", reason: "no answer in 60 s" }], "planner", "Planner did not start", "error", "blocked"],
     [working(), [{ type: "failed", node: "planner", problem: "its tab did not open" }], "planner", "Planner failed.", "error", "blocked"],
+    [working(), [{ type: "lost", node: "planner", batch: 1, why: "Herdr or the computer stopped" }, { type: "not-resumed", node: "planner", why: "its worktree is gone" }], "planner", "Planner was not resumed", "warning", "blocked"],
   ];
   for (const [run, events, node, text, level, sound] of cases) {
     const notes = play(run, events).effects.filter((f) => f.kind === "notify");

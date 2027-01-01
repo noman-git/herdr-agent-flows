@@ -193,8 +193,11 @@ function log(run, now, text) {
   if (run.log.length > LOG_KEEP) run.log.splice(0, run.log.length - LOG_KEEP);
 }
 
-/** The note in the brief of an agent that starts again because its terminal was closed while it worked. */
+/** The note in the brief of an agent that the runner ended with its run, when the run goes on (see "report" in apply). */
 export const REVIVE = "Your terminal was closed while you worked on the last round, before you wrote its report. Carry on with that work where you left it, then write this round's report.";
+
+/** What Continue on the card of an agent that was not resumed tells the agent. */
+export const CARRY_ON = "Herdr or the computer stopped while you worked. Carry on with the work where you left it, then write this round's report.";
 
 /**
  * What a node keeps when it gets input, as `node.wake`: when, and Herdr's turn count then (null when not known yet). See
@@ -236,7 +239,10 @@ function activate(run, id, fx, now, note = "") {
   node.open = node.state === "working" && node.round > 0 ? [...(node.open ?? []), node.round] : [];
   node.round += 1;
   node.queue = [];
-  note = [...waiting, ...(node.unread ?? []), ...(node.notes ?? []), note].filter((t) => String(t ?? "").trim()).join("\n\n");
+  const held = [...(node.recover?.texts ?? []), ...(node.detached?.texts ?? [])];
+  delete node.recover;
+  delete node.detached;
+  note = [...waiting, ...held, ...(node.unread ?? []), ...(node.notes ?? []), note].filter((t) => String(t ?? "").trim()).join("\n\n");
   node.notes = [];
   delete node.unread;
   Object.assign(node, { state: "working", problem: "", asks: false, agent: null, ask: null, wake: wakeOf(node, now), roundAt: now });
@@ -266,7 +272,7 @@ function startEffects(run, id, fx) {
   if (!s.attempts.length && (node.terminal || node.tab)) fx.push({ kind: "send", node: id, text: s.task, start });
   else {
     if (!s.resume) node.sessionRound = s.round;
-    fx.push({ kind: "start-agent", node: id, title: titleOf(def), def, task: s.task, resume: s.resume, start });
+    fx.push({ kind: "start-agent", node: id, title: titleOf(def), def, task: s.task, resume: s.resume, ...(s.recover ? { recover: true } : {}), start });
   }
 }
 
@@ -283,7 +289,7 @@ function dropStart(run, id, fx, { keep = false, was = true } = {}) {
   const cancel = { kind: "cancel-start", node: id, start: { node: id, round: s.round, no: s.no }, keep, tab: s.attempts.at(-1)?.tab ?? null, ...(was && s.was ? { was: s.was } : {}) };
   node.cancels = [...(node.cancels ?? []), cancel];
   fx.push(cancel);
-  return [s.note, ...(s.brief === null ? [s.task] : []), ...(s.texts ?? [])].filter((t) => String(t ?? "").trim());
+  return [s.note, ...(s.brief === null && !s.recover ? [s.task] : []), ...(s.texts ?? [])].filter((t) => String(t ?? "").trim());
 }
 
 /**
@@ -313,6 +319,51 @@ function confirmStart(run, id, fx, now) {
   for (const text of s.texts ?? []) fx.push({ kind: "send", node: id, text });
 }
 
+/**
+ * The recovery of a node's lost agent, as `node.recover`: `{state, round, at, batch, term, ...}`. "queued" waits for its
+ * turn, "starting" opens its session again, and "failed", with `why`, needs you. `term` is the identity of the terminal
+ * that was lost and `batch` the restart of Herdr. `pending`: no agent had the round yet, so its start goes on as it was.
+ * `texts` came for the agent meanwhile. `run.resumes`, `{batch, done}`, has the agents that the last restart's recovery
+ * resumed, until you close the canvas's line about it. A node that waits for you when its agent is lost gets `detached`
+ * instead, `{at, term, texts?}`: its card stays, and only you start its agent again.
+ */
+const recovers = (node, ...states) => states.includes(node?.recover?.state);
+
+/** The agent of a started recovery is there: it counts as resumed. */
+function resumed(run, id, now) {
+  const node = run.nodes[id], { batch, round } = node.recover;
+  delete node.recover;
+  if (run.resumes?.batch !== batch) run.resumes = { batch, done: [] };
+  run.resumes.done.push({ node: id, round, at: now });
+  log(run, now, `${titleOf(defOf(run, id))} was resumed in round ${round}`);
+}
+
+/** A reason as a sentence of its own, with one full stop; "" for none. */
+export function sentence(text) {
+  const s = String(text ?? "").trim();
+  return s && `${s[0].toUpperCase()}${s.slice(1)}${/[.!?]$/.test(s) ? "" : "."}`;
+}
+
+/**
+ * The agent of a lost node does not go on by itself: the node needs you, with the reason. It drops its terminal and its
+ * tab, which are gone or show a shell, so a report that its chat writes is read; `recover.term` keeps the identity.
+ */
+function notResumed(run, id, reason, fx, now) {
+  const why = String(reason ?? "").trim().replace(/\.+$/, "") || "Agent Flows does not know the reason";
+  const node = run.nodes[id], title = titleOf(defOf(run, id)), was = node.recover ?? {}, s = node.start;
+  const notes = [...dropStart(run, id, fx, { keep: true }), ...(was.texts ?? [])];
+  unread(node, notes);
+  if (s) node.unstarted = { round: s.round, operation: "resuming its agent", reason: why, at: now };
+  node.recover = { state: "failed", round: node.round, at: now, batch: was.batch ?? null, term: was.term ?? null, why };
+  Object.assign(node, { state: "needs", asks: false, ask: null, agent: null, problem: `${title} was not resumed: ${why}. Continue the run at ${title}, or stop the run.` });
+  forgetTerminal(node);
+  node.tab = null;
+  delete node.wake;
+  delete node.bg;
+  fx.push({ kind: "notify", level: "warning", sound: "blocked", text: `${run.name} #${run.number}: ${title} was not resumed`, body: sentence(why), run: run.id, node: id });
+  log(run, now, `${title} was not resumed: ${why}`);
+}
+
 /** You said something to a node's agent: the log has it, and the run the pull requests it names. */
 function told(run, title, text, now) {
   run.prs = addPrs(run.prs, targetsOf(text));
@@ -323,6 +374,7 @@ function told(run, title, text, now) {
 function forgetTerminal(node) {
   node.terminal = null;
   delete node.bound;
+  delete node.term;
   delete node.ended;
 }
 
@@ -603,7 +655,7 @@ const NO_REPORT = /(stopped with no report|terminal ended before it wrote a repo
  * (it waits for your reply, or its terminal ended), or its agent rests with no report: you closed its reply card, or it
  * has background work (`bg`).
  */
-export const lateFits = (node) => Boolean(node?.open?.length) && (node.state === "failed" || (node.state === "working" && (replyClosed(node) || Boolean(node.bg))) || (node.state === "needs" && (Boolean(node.reply) || Boolean(node.unstarted) || NO_REPORT.test(node.problem ?? ""))));
+export const lateFits = (node) => Boolean(node?.open?.length) && (node.state === "failed" || (node.state === "working" && (replyClosed(node) || Boolean(node.bg))) || (node.state === "needs" && (Boolean(node.reply) || Boolean(node.unstarted) || recovers(node, "failed") || NO_REPORT.test(node.problem ?? ""))));
 
 /**
  * Whether a report of an earlier round is one that apply takes as the node's late report: the node takes one now
@@ -632,7 +684,7 @@ const allOut = (run, id, value) => [...new Set(wiresFrom(run.flow, id).map((w) =
  * where ask is the card's state right after a click on one part of a question with several parts, or on one of several
  * picks (the adapter's answering): the node keeps its question, its card and its status, with no notification; a status
  * with input, after an answer to a prompt before the agent's first turn, waits for that turn as after a send (wake);
- * failed {node, problem}; the steps of a pending start (see activate): attempt {node, id, tab, session, resume}, before a try opens its tab; start-again {node, operation, reason, of, hold?} for the next try, with no effects for hold; unstarted {node, operation, reason, sent?} when no agent started, or when it is not known whether an agent got its brief (sent); sending and sent {node} around the send to an agent that runs; start-text {node, text, told?} for a message that comes meanwhile, `told` when you sent it; restart {node, text} when a message comes for an agent that ended; taken {node, no, tab, gone?} and untaken {node, no, tab, was?} for what the claim said; stop; agent-ended {node}, when the runner ended its agent (see endable). Continue takes new instructions for a run in any state, a done or stopped one too:
+ * failed {node, problem}; the steps of a pending start (see activate): attempt {node, id, tab, session, resume}, before a try opens its tab; start-again {node, operation, reason, of, hold?} for the next try, with no effects for hold; unstarted {node, operation, reason, sent?} when no agent started, or when it is not known whether an agent got its brief (sent); sending and sent {node} around the send to an agent that runs; start-text {node, text, told?} for a message that comes meanwhile, `told` when you sent it; restart {node, text} when a message comes for an agent that ended; taken {node, no, tab, gone?} and untaken {node, no, tab, was?} for what the claim said; stop; agent-ended {node}, when the runner ended its agent (see endable); and the steps after a restart of Herdr (see recovers): bound {node, term} saves the identity of its terminal; lost {node, why, batch, term?, pending?, taken?, fail?} queues its recovery, or with fail needs you; detached {node} for a node that waits for you; resume-said and resume-start {node}; restart with recover; resumed, still-alive and not-resumed {node, why} end it; resumes-seen when you close the canvas's line. Continue takes new instructions for a run in any state, a done or stopped one too:
  * the node (continueTarget when none is named) starts a new round with the instructions in its brief, and what it
  * reports moves on along its wires as in the first round. A continue to a node that works in a run that is not stopped
  * starts no round: with busy "hold" the node keeps the text in `notes` for the brief of its next round, and with busy
@@ -663,6 +715,7 @@ export function apply(prev, event, now = Date.now()) {
       if (terminal !== node.terminal) {
         if (terminal) node.bound = now;
         else delete node.bound;
+        delete node.term;
         if (terminal) {
           delete node.turn;
           if (node.wake) node.wake.turn = 0;
@@ -684,7 +737,7 @@ export function apply(prev, event, now = Date.now()) {
       if (!s) break;
       s.was ??= { session: node.session ?? null, sessionRound: node.sessionRound ?? null };
       s.session = { id: event.session, resume: Boolean(event.resume) };
-      s.attempts.push({ id: event.id, tab: event.tab, at: now });
+      s.attempts.push({ id: event.id, tab: event.tab, at: now, ...(event.holder ? { holder: event.holder } : {}) });
       forgetTerminal(node);
       node.tab = event.tab;
       node.session = event.session || null;
@@ -707,6 +760,10 @@ export function apply(prev, event, now = Date.now()) {
     case "unstarted": {
       const s = node.start;
       if (!s) break;
+      if (recovers(node, "starting")) {
+        notResumed(run, event.node, startReason(event), fx, now);
+        break;
+      }
       unread(node, dropStart(run, event.node, fx, { keep: true }));
       const why = startReason(event);
       node.unstarted = { round: s.round, operation: event.operation, reason: event.reason, at: now };
@@ -725,6 +782,7 @@ export function apply(prev, event, now = Date.now()) {
       if (event.gone) confirmStart(run, event.node, fx, now);
       if (node.unstarted && !event.gone) {
         delete node.unstarted;
+        delete node.recover;
         Object.assign(node, { state: "working", problem: "", wake: wakeOf(node, now) });
       }
       break;
@@ -742,13 +800,79 @@ export function apply(prev, event, now = Date.now()) {
     case "sent":
       confirmStart(run, event.node, fx, now);
       break;
-    case "start-text":
-      if (!node.start) break;
-      node.start.texts = [...(node.start.texts ?? []), String(event.text ?? "")];
+    case "start-text": {
+      const holds = node.start ?? node.recover ?? node.detached;
+      if (!holds) break;
+      holds.texts = [...(holds.texts ?? []), String(event.text ?? "")];
       if (event.told) told(run, title, event.text, now);
       break;
-    case "restart":
-      begin(run, event.node, fx, now, { brief: null, note: "", task: String(event.text ?? ""), resume: true });
+    }
+    case "restart": {
+      if (event.recover && !recovers(node, "queued")) return { run: prev, effects: [] };
+      const texts = [...(node.recover?.texts ?? []), ...(node.detached?.texts ?? [])];
+      if (node.recover || node.detached) {
+        forgetTerminal(node);
+        Object.assign(node, { tab: null, state: "working", problem: "", agent: null, asks: false, ask: null, dialog: null });
+        delete node.reply;
+        delete node.bg;
+        delete node.detached;
+      }
+      begin(run, event.node, fx, now, { brief: null, note: "", task: String(event.text ?? ""), resume: true, ...(event.recover ? { recover: true } : {}), ...(texts.length ? { texts } : {}) });
+      if (event.recover) {
+        Object.assign(node.recover, { state: "starting", at: now, no: node.start.no });
+        delete node.recover.texts;
+      }
+      if (event.told) told(run, title, event.text, now);
+      break;
+    }
+    case "bound":
+      node.term = event.term;
+      break;
+    case "lost": {
+      if (def.kind !== "agent" || node.state !== "working" || !ACTIVE.includes(run.status)) return { run: prev, effects: [] };
+      const texts = [...(node.recover?.texts ?? []), ...(event.taken ? node.start?.texts ?? [] : [])];
+      const batch = event.batch ?? null;
+      if (run.resumes?.batch !== batch) run.resumes = { batch, done: [] };
+      // An agent took the start and is gone: its claim stays, so no cancel may bring its tab back.
+      if (event.taken) delete node.start;
+      node.recover = { state: "queued", round: node.round, at: now, batch, term: event.term ?? node.term ?? null, ...(event.pending ? { pending: true } : {}), ...(texts.length ? { texts } : {}) };
+      Object.assign(node, { seen: "ended", agent: null });
+      delete node.wake;
+      delete node.bg;
+      log(run, now, `${title}'s agent was lost: ${event.why}`);
+      if (event.fail) notResumed(run, event.node, event.fail, fx, now);
+      break;
+    }
+    case "detached":
+      if (def.kind !== "agent" || !ACTIVE.includes(run.status)) return { run: prev, effects: [] };
+      node.detached = { at: now, term: node.term ?? null };
+      forgetTerminal(node);
+      Object.assign(node, { tab: null, seen: "ended" });
+      delete node.wake;
+      delete node.bg;
+      log(run, now, `${title}'s terminal is gone after a restart; it still waits for you`);
+      break;
+    case "resume-said":
+      if (node.recover) node.recover.said = true;
+      break;
+    case "resume-start":
+      if (!recovers(node, "queued") || !node.start) return { run: prev, effects: [] };
+      Object.assign(node.recover, { state: "starting", at: now });
+      node.start.at = now;
+      break;
+    case "resumed":
+      if (!recovers(node, "starting")) return { run: prev, effects: [] };
+      resumed(run, event.node, now);
+      break;
+    case "still-alive":
+      delete node.recover;
+      break;
+    case "not-resumed":
+      if (!recovers(node, "queued", "starting")) return { run: prev, effects: [] };
+      notResumed(run, event.node, event.why, fx, now);
+      break;
+    case "resumes-seen":
+      delete run.resumes;
       break;
     case "session-found": {
       const id = String(event.session ?? "").trim();
@@ -855,7 +979,7 @@ export function apply(prev, event, now = Date.now()) {
       run.prs = addPrs(run.prs, targetsOf(text));
       const wasRunning = run.status !== "stopped";
       if (run.status === "stopped") run.status = "running";
-      const into = titleOf(defOf(run, target)), busy = wasRunning && run.nodes[target].state === "working" && !replyClosed(run.nodes[target]);
+      const into = titleOf(defOf(run, target)), busy = wasRunning && run.nodes[target].state === "working" && !replyClosed(run.nodes[target]) && !run.nodes[target].detached;
       log(run, now, `You continued the run at ${into}: ${text.length > 80 ? `${text.slice(0, 79)}…` : text}`);
       if (!busy) {
         const { fed, before } = waitingAround(run, target);
@@ -888,6 +1012,7 @@ export function apply(prev, event, now = Date.now()) {
       if (event.turn != null) node.turn = event.turn;
       if (def.kind !== "agent") break;
       if (event.status === "working") confirmStart(run, event.node, fx, now);
+      if (recovers(node, "starting") && !node.start) resumed(run, event.node, now);
       // While a working node keeps `wake`, idle or done is still the last turn's status and reads no report. Any other
       // status ends the wait; a turn count above wake.turn, or WAKE_MS since the input, ends it and reads the report.
       const rest = event.status === "done" || event.status === "idle";
@@ -955,7 +1080,7 @@ export function apply(prev, event, now = Date.now()) {
       if (!replyClosed(node)) delete node.reply;
       delete node.bg;
       if (node.state === "needs") Object.assign(node, { state: "working", problem: "" });
-      fx.push({ kind: "read-report", node: event.node, path: abs(run, pathsOf(run, event.node, node.round).report), ended: true, killed: Boolean(event.killed) });
+      fx.push({ kind: "read-report", node: event.node, path: abs(run, pathsOf(run, event.node, node.round).report), ended: true });
       break;
     }
     case "report": {
@@ -968,6 +1093,8 @@ export function apply(prev, event, now = Date.now()) {
         delete node.reply;
         delete node.bg;
         delete node.unstarted;
+        delete node.recover;
+        delete node.detached;
         handled(node, event.round);
         log(run, now, `${title} used its round ${event.round} report; round ${node.round} ${why}`);
         const held = node.queue.length + (node.notes?.length ?? 0);
@@ -995,9 +1122,11 @@ export function apply(prev, event, now = Date.now()) {
       } else if (!res) {
         const bg = !event.ended && (event.stop || !event.reply?.asks) && event.background?.count > 0 ? event.background : null;
         delete node.bg;
-        if (node.state === "working" && event.ended && event.killed && node.revived !== node.round) {
+        if (node.state === "working" && event.ended && recovers(node, "starting")) {
+          notResumed(run, event.node, "its agent ended before it went on", fx, now);
+        } else if (node.state === "working" && event.ended && node.ended && node.revived !== node.round) {
           node.revived = node.round + 1;
-          log(run, now, `${title}'s terminal was closed before it wrote a report; it starts again in its own chat`);
+          log(run, now, `${title}'s agent ended with the run before it wrote a report; it starts again in its own chat`);
           activate(run, event.node, fx, now, REVIVE);
         } else if (node.state === "working" && event.ended) {
           Object.assign(node, { state: "needs", problem: `${title}'s terminal ended before it wrote a report. Continue the run at ${title} to start it again in its own chat, or stop the run.` });
@@ -1026,6 +1155,9 @@ export function apply(prev, event, now = Date.now()) {
         log(run, now, `${title}: ${res.problem}`);
       } else {
         dropStart(run, event.node, fx, { keep: true });
+        if (recovers(node, "starting")) resumed(run, event.node, now);
+        delete node.recover;
+        delete node.detached;
         Object.assign(node, { state: "done", asks: false, ask: null, problem: "", agent: null, open: [] });
         delete node.reply;
         delete node.bg;
@@ -1070,6 +1202,10 @@ export function apply(prev, event, now = Date.now()) {
       log(run, now, `You asked ${title} to try again`);
       break;
     case "failed":
+      if (recovers(node, "starting")) {
+        notResumed(run, event.node, event.problem, fx, now);
+        break;
+      }
       unread(node, dropStart(run, event.node, fx, { keep: true }));
       if (replyClosed(node)) delete node.reply;
       delete node.bg;
@@ -1079,8 +1215,14 @@ export function apply(prev, event, now = Date.now()) {
       break;
     case "stop":
       run.status = "stopped";
+      delete run.resumes;
       for (const [id, n] of Object.entries(run.nodes)) {
         const s = n.start;
+        // A lost agent counts as one that the runner ended: a Continue at another node starts it again once.
+        if (recovers(n, "queued", "starting")) {
+          if (!s) n.ended = now;
+          delete n.recover;
+        }
         if (!s) continue;
         dropStart(run, id, fx);
         n.starts = (n.starts ?? 0) + 1;
@@ -1092,7 +1234,7 @@ export function apply(prev, event, now = Date.now()) {
       return { run: prev, effects: [] };
   }
   if (prev.status === "stopped" && run.status === "stopped") fx = fx.filter((f) => f.kind !== "notify");
-  const housekeeping = ["session-found", "agent-ended", "released", "expire-blocked", "taken", "untaken"].includes(event.type);
+  const housekeeping = ["session-found", "agent-ended", "released", "expire-blocked", "taken", "untaken", "bound", "resumes-seen"].includes(event.type);
   run.status = statusOf(run);
   if (run.status === "done") {
     if (prev.status !== "done") run.doneAt = now;
@@ -1206,6 +1348,9 @@ export function stateOf(def, n, status = "running") {
   if (def.kind === "end") return n.state === "done" ? { text: "✓ PR marked ready", ink: "done" } : n.state === "failed" ? { text: "✕ failed", ink: "blocked" } : { text: "not yet", ink: "muted" };
   const round = n.round > 1 ? ` · round ${n.round}` : "";
   if (active && n.asks) return { text: `● asks you${round}`, ink: "blocked" };
+  if (recovers(n, "starting")) return { text: `◐ resuming${round}`, ink: "working" };
+  if (recovers(n, "queued")) return { text: `○ resumes next${round}`, ink: "muted" };
+  if (recovers(n, "failed") && n.state === "needs") return { text: `● not resumed${round}`, ink: "blocked" };
   const a = agentWords(n.agent);
   if (a && (n.state === "working" || (n.state === "needs" && isStop(n.agent)))) return a;
   if (replyClosed(n)) return { text: `○ reply closed${round}`, ink: "muted", rests: true };
@@ -1226,6 +1371,8 @@ export function stateOf(def, n, status = "running") {
  */
 export function workLine(run, { all = false } = {}) {
   const works = run.flow.nodes.filter((d) => isWorking(run, run.nodes[d.id]) && !run.nodes[d.id].asks);
+  const back = works.find((d) => recovers(run.nodes[d.id], "starting")) ?? works.find((d) => recovers(run.nodes[d.id], "queued"));
+  if (back && !all) return { text: `${titleOf(back)} resumes`, rests: false };
   const busy = works.filter((d) => !replyClosed(run.nodes[d.id]) && !run.nodes[d.id].bg).map((d) => titleOf(d));
   if (busy.length) return { text: `${all ? busy.join(", ") : busy[0]} working`, rests: false };
   const waits = works.find((d) => run.nodes[d.id].bg);

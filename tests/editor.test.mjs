@@ -497,6 +497,44 @@ test("the card of an interrupted node says so and always has Ask for the report,
   }
 });
 
+const CX = { stop_propagation() {}, notify() {}, spawn() {} };
+
+test("an agent that was not resumed shows a card with the reason, Continue and Chat, and the canvas a line about the restart", async () => {
+  reset();
+  const lost = askingRun(14, "builder", "x"), back = askingRun(12, "builder", "x");
+  Object.assign(lost.nodes.builder, { state: "needs", asks: false, ask: null, problem: "x", recover: { state: "failed", why: "its session file is gone", round: 1 } });
+  Object.assign(back.nodes.builder, { state: "working", asks: false, ask: null });
+  lost.resumes = { batch: 1, done: [] };
+  back.resumes = { batch: 1, done: [{ node: "builder", round: 1, at: 1 }] };
+  const { ed, routed } = askingEditor([lost, back]);
+  const all = walk(ed.render(t, focus, null)), card = all.find((e) => e.$id === "lost-14-builder"), line = all.find((e) => e.$id === "canvas-resumes");
+  for (const text of ["Builder was not resumed", "Its session file is gone."]) assert.ok(texts(card).includes(text), text);
+  assert.ok(texts(all.find((e) => e.$id === "run-14-builder")).includes("● not resumed"));
+  assert.equal(ed.runWords(lost), "Builder was not resumed");
+  assert.deepEqual(texts(line).filter((x) => /esum|restarted/.test(x)), ["Herdr restarted", "✓ Resumed 1 of 2 agents: #12 Builder", "● Not resumed: #14 Builder"]);
+  walk(card).find((e) => e.$id === "lost-continue-14-builder").handlers.on_mouse_down({}, CX);
+  walk(line).find((e) => e.$id === "canvas-resumes-close").handlers.on_mouse_down({}, CX);
+  await new Promise((ok) => setImmediate(ok));
+  assert.deepEqual(routed.map((x) => [x.action, x.run]).sort(), [["continue", "14"], ["resumes-seen", "12"], ["resumes-seen", "14"]]);
+  assert.match(routed.find((x) => x.action === "continue").text, /Carry on with the work/);
+});
+
+test("the question of a node whose terminal is gone after a restart shows its options as text, with a reply field and Chat", async () => {
+  reset();
+  const run = askingRun(14, "builder", "x");
+  Object.assign(run.nodes.builder, { terminal: null, detached: { at: 1, term: null }, ask: { id: "q", state: "asks", header: "Currency", text: "Which currency does the acme invoice use?", questions: [{ header: "Currency", options: [{ label: "Euro" }, { label: "Dollar" }] }] } });
+  const { ed, routed } = askingEditor([run]);
+  ed.syncReplies();
+  const all = walk(ed.render(t, focus, null)), card = all.find((e) => e.$id === "reply-14-builder");
+  assert.ok(!all.some((e) => String(e.$id).startsWith("ask-")), "no option buttons");
+  for (const text of ["Currency", "Which currency does the acme invoice use?", "Euro or Dollar. Herdr restarted, so the option buttons are gone. A reply or Chat opens its session again."]) assert.ok(texts(card).includes(text), text);
+  assert.deepEqual(walk(card).map((e) => e.$id).filter((x) => /^reply-(send|chat|report|close)-/.test(x ?? "")), ["reply-send-14-builder", "reply-chat-14-builder"]);
+  ed.replies.get("14/builder").set_value("Euro");
+  walk(card).find((e) => e.$id === "reply-send-14-builder").handlers.on_mouse_down({}, CX);
+  await new Promise((ok) => setImmediate(ok));
+  assert.deepEqual(routed, [{ action: "tell", run: "14", node: "builder", text: "Euro" }]);
+});
+
 test("a node that waits for your reply shows a card with the last message, a reply field, Send and Chat; Ask for the report only when it asks nothing", async () => {
   reset();
   const asks = replyRun(14, "builder", REPLY_ASKS, true), done = replyRun(15, "builder", REPLY_DONE, false);
@@ -3557,5 +3595,19 @@ test("a canvas name that Herdr releases while a draft locks it gives no error", 
   name.value = () => { const text = value(); name.release(); return text; };
   assert.doesNotThrow(() => name.handlers.change(null, cx), "released between the read and the write");
   assert.equal(ed.history.now, now);
+  reset();
+});
+
+test("the canvas says once that Agent Flows starts with Herdr, with the layout and the setting, until the person closes it", async () => {
+  reset();
+  const { NOTICE } = await import("../mods/agent-flows/startup.js");
+  const { setShared, shared } = await import("herdr");
+  const { ed } = askingEditor([]);
+  const line = () => walk(ed.render(t, focus, null)).find((e) => e.$id === "canvas-startup");
+  assert.equal(line(), undefined);
+  setShared(NOTICE, { layout: "main", open: true });
+  assert.match(texts(line()).join(" "), /^Agent Flows now starts with Herdr In the layout main, .*"autoResume": false in config\.json\.$/);
+  walk(line()).find((e) => e.$id === "canvas-startup-close").handlers.on_mouse_down({}, CX);
+  assert.deepEqual([line(), shared(NOTICE)], [undefined, { layout: "main", open: false }]);
   reset();
 });

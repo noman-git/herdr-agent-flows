@@ -35,6 +35,7 @@ import { drawTextarea, isDead, textIn } from "./textstate.js";
 import { Steps } from "./steps.js";
 import { SEND_GRACE_MS } from "./turn.js";
 import { MOD, sharedKey } from "./modname.js";
+import { closeWindow, register, runnerClosed, runnerShown, unwanted } from "./startup.js";
 
 const TICK_MS = 3000;
 /** How often the runner looks for a click on a notification, and for an agent that started or was answered (look). */
@@ -45,6 +46,9 @@ const PROCS_PASSES = 5;
 
 /** The mod's own folder in Herdr's folder, so a Herdr with another HERDR_APP_HOME keeps its own workflows and runs. */
 export const dataDir = () => `${appHome()}/${MOD}`;
+
+/** The text of the settings file, or null. */
+const readConfig = () => readText(`${dataDir()}/config.json`);
 
 /** Where canvas files live: one JSON file per canvas. */
 export const workflowsDir = () => `${dataDir()}/workflows`;
@@ -485,6 +489,14 @@ const RUN_WORDS = { running: "running", needs: "needs you", done: "done", stoppe
 export default class AgentFlows extends View {
   init(_props, cx) {
     const p = props() ?? {};
+    if (p.runner) {
+      this.block = true;
+      this.overlay = p.overlay ?? null;
+      if (checking()) return;
+      runnerShown(this);
+      cx.spawn((cx) => this.watchBlock(cx));
+      return;
+    }
     if (p.settings) {
       this.settings = new Settings(p.settings, p.overlay);
       this.settings.init(cx);
@@ -545,6 +557,38 @@ export default class AgentFlows extends View {
     this.followCommands(cx);
     if (this.home) this.loadCanvases(cx);
     this.keepLoop(cx);
+    cx.spawn((cx) => this.startWithHerdr(cx));
+  }
+
+  /**
+   * Registers the window that starts the runner with Herdr (see startup.js), a second after this canvas or the Agent
+   * Flows tab opened: at a start of Herdr and after a reload, the window that is there already shows in that time.
+   */
+  async startWithHerdr(cx) {
+    await cx.sleep(REDRAW_MS);
+    if (!this.over()) await register(readConfig).catch((e) => runner?.problem(`start with Herdr: ${e.message}`));
+  }
+
+  /**
+   * The task of a view with the props `{"runner": true}`, which shows nothing: it only keeps the runner going. It is the
+   * kept window of startup.js, or a block that a person added to a layout. Herdr shows it when it opens, also with
+   * another space in front, so the runs go on before a tab of the mod shows. A window reads config.json first, and starts
+   * no runner when it must go. The loop never waits on that read: a layout switch can leave one without an answer.
+   */
+  async watchBlock(cx) {
+    await Promise.race([this.checkWindow(), cx.sleep(REDRAW_MS)]);
+    while (!this.over() && !this.left) {
+      keepRunner(cx, this);
+      await cx.sleep(REDRAW_MS);
+      this.checkWindow();
+    }
+  }
+
+  /** Closes this view's window when it must go (unwanted in startup.js). A block of a layout stays. */
+  async checkWindow() {
+    if (!(await unwanted(readConfig)) || !this.overlay || this.left || this.over()) return;
+    this.left = true;
+    closeWindow(this.overlay);
   }
 
   /** Whether this view's tasks must stop: it closed, or a newer build started its loops, which these can outlive (see replaced). */
@@ -909,7 +953,7 @@ export default class AgentFlows extends View {
   }
 
   /** Herdr calls this when the view goes: the text states of its dialogs and its editor go with it. */
-  async close() {
+  async close(cx) {
     this.closed = true;
     mountedViews.delete(this);
     if (loops?.owner === this) loops.owner = null;
@@ -919,6 +963,7 @@ export default class AgentFlows extends View {
     this.chat?.release();
     this.editor?.release();
     this.lastAsk?.release();
+    if (this.block) await runnerClosed(this, cx);
   }
 
   /**
@@ -1035,6 +1080,7 @@ export default class AgentFlows extends View {
 
   /** Draws the view. Each draw also checks this view's loop, for when both the loop and its watch stopped. */
   render(cx) {
+    if (this.block) return div();
     const t = theme();
     const dialog = this.settings ?? this.chat ?? this.nodeDialog ?? this.creating;
     if (dialog) {

@@ -545,7 +545,7 @@ async function stuckWorld({ runtime = "claude" } = {}) {
   host.hc = async (args) => {
     hcCalls.push(args.join(" "));
     if (args[0] === "read") return { code: 0, stdout: world.screen, stderr: "" };
-    if (args[0] === "get") return { code: 0, stdout: JSON.stringify({ address: "t5", state: "live", status: { state: world.status, ...(world.msg ? { msg: world.msg } : {}) } }), stderr: "" };
+    if (args[0] === "get") return { code: 0, stdout: JSON.stringify({ address: "t5", state: "live", foreground: { argv: world.front ?? ["claude"] }, status: { state: world.status, ...(world.msg ? { msg: world.msg } : {}) } }), stderr: "" };
     if (args[0] === "send") return { code: 0, stdout: "{}", stderr: "" };
     return { code: 1, stdout: "", stderr: "not found" };
   };
@@ -638,6 +638,23 @@ test("Try again reads the status again, types the message into the agent's termi
     const n = r.runs.get("7").nodes.builder;
     assert.equal(n.state, "working");
     assert.equal(n.agent, null);
+  } finally { done(); }
+});
+
+test("Try again types nothing into the shell that a stopped agent left", async () => {
+  const { r, world, hcCalls, done, line } = await stuckWorld();
+  try {
+    line(userLine("Read and follow the brief."));
+    await r.tick();
+    line(request);
+    line({ type: "assistant", isApiErrorMessage: true, error: "server_error", apiErrorStatus: 529, message: { role: "assistant", content: [{ type: "text", text: "API Error: 529 Overloaded." }] } });
+    world.status = "error";
+    await r.tick();
+    world.front = ["/bin/zsh", "-li"];
+    hcCalls.length = 0;
+    await assert.rejects(r.act({ action: "retry", run: "7", node: "builder" }), /The agent is no longer stopped/);
+    assert.ok(!hcCalls.some((c) => c.startsWith("send")));
+    assert.equal(r.runs.get("7").nodes.builder.state, "needs");
   } finally { done(); }
 });
 
@@ -763,12 +780,13 @@ test("4 runs of 3 working Claude Code agents cost one transcript command a tick,
   try {
     await r.tick();
     first = false;
+    const reading = ([a]) => a[0] !== "server";
     for (let i = 0; i < 4; i += 1) {
-      const execs = count("exec", growth), hcs = count("hc");
+      const execs = count("exec", growth), hcs = count("hc", reading);
       now += 3000;
       await r.tick();
       assert.equal(count("exec", growth) - execs, 1, "one command reads every transcript");
-      assert.equal(count("hc") - hcs, 0, "no hc call for agents that write to their transcripts");
+      assert.equal(count("hc", reading) - hcs, 0, "no hc call for agents that write to their transcripts");
     }
     stuck = 4;
     const reads = () => count("hc", ([a]) => a[0] === "read");

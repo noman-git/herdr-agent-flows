@@ -20,12 +20,13 @@ import { asksSomething } from "./sessionstate.js";
 import { statusFrom } from "./runtimes/base.js";
 import { GROWTH_BYTES, findTranscript, findTranscriptInfo, readWork, transcriptsGrowth, workAt } from "./session.js";
 import { Steps } from "./steps.js";
+import { Recovery, agentIn } from "./recover.js";
 import { CANCELED, START_TRIES, STOPPED, cancelArgv, claimPath, guardOf, guarded, isClaimPath, isTaken, isTryTab, parseClaim, tryTab } from "./starts.js";
 import { findOrphans, isParked, readPs, runTerminals, terminalPid, treeOf as procTree } from "./procs.js";
 import { sharedKey } from "./modname.js";
 import { savedPrs } from "./prs.js";
 
-const ACTIONS = ["approve", "send", "continue", "tell", "more", "stop", "pilot", "retry", "answer", "delete", "switch", "reopen", "touch", "dismiss-reply"];
+const ACTIONS = ["approve", "send", "continue", "tell", "more", "stop", "pilot", "retry", "answer", "delete", "switch", "reopen", "touch", "dismiss-reply", "resumes-seen"];
 /** The actions that give a run's agents work, so that a brief may name the run's branch. */
 const WORK_ACTIONS = ["approve", "send", "continue", "tell", "more", "switch"];
 /** The most time for the read of an old run's branches: a load that makes no step for 6 s starts again (main.js). */
@@ -413,6 +414,12 @@ export class Runner {
     this.cleanupAt = Date.now();
     this.cleanupPolicyAt = 0;
     this.cleanupPolicy = { releaseMs: RELEASE_AFTER_MS, expireMs: EXPIRE_AFTER_MS };
+    /** Finds the agents that a restart of Herdr or of the computer ended, and resumes them one at a time (recover.js). */
+    this.recovery = new Recovery(this, {
+      terminalInfo, terminalState, isDir, findTranscript, readText, writeText, isTaken,
+      claimTerminal: (id) => (terminals() ?? []).find((t) => guardOf(t.argv)?.id === id)?.address ?? null,
+      herdr: { hc, spaces, panes, run: command },
+    });
   }
 
   /** Reads optional `cleanup.releaseAfterMinutes` and `cleanup.expireAfterDays` from config.json (cached 60 s). */
@@ -743,6 +750,8 @@ export class Runner {
       this.pruneWatch();
       this.mark("reading the transcripts", { tick });
       await this.growTranscripts();
+      this.mark("reading what Herdr runs", { tick });
+      await this.recovery.begin(tick);
       for (const run of this.inTurn()) {
         if (!ACTIVE.includes(run.status)) continue;
         this.step(tick);
@@ -752,6 +761,10 @@ export class Runner {
         this.mark("reading the run's agents", { tick, run });
         if (ACTIVE.includes(this.runs.get(run.id)?.status)) await this.observe(this.runs.get(run.id), tick);
       }
+      this.step(tick);
+      this.mark("resuming the lost agents", { tick });
+      await this.recovery.next(tick);
+      await this.recovery.end(tick);
       for (const id of [...this.unsaved.keys()]) {
         this.step(tick);
         const run = this.runs.get(id);
@@ -962,12 +975,14 @@ export class Runner {
   /**
    * Whether `info`, from hc get for node `id`'s address, is another terminal, as Herdr gives short addresses again
    * after a restart: one made after the node took the address (`bound`). A node saved before runs kept `bound` goes by
-   * the session in the agent's command line for a runtime that starts with one, else by the folder it started in.
-   * False when that is not known.
+   * the session in the agent's command line for a runtime that starts with one, else by the folder it started in. A
+   * terminal with the node's address and time that shows a shell of another process is another one too: Herdr opened it
+   * again after a restart. False when that is not known.
    */
   isOther(run, id, info) {
-    const node = run.nodes[id];
+    const node = run.nodes[id], term = node.term?.address === node.terminal ? node.term : null;
     if (!info) return false;
+    if (term && Number.isFinite(info.created_ms) && (info.created_ms !== term.created || (info.pid && info.pid !== term.pid && isShell(info.foreground?.argv ?? info.argv)))) return true;
     if (node.bound) return Number.isFinite(info.created_ms) && info.created_ms > node.bound;
     if (node.session && Array.isArray(info.argv) && this.adapterFor(run, id).preallocateSession) return !info.argv.includes(node.session);
     const real = (path) => String(path).replace(/^\/private(?=\/)/, "").replace(/\/+$/, "");
@@ -1294,12 +1309,12 @@ export class Runner {
   /**
    * Finds working agents whose terminal has ended: Herdr then gives no status for them, so the run would show them as
    * working for ever. A terminal counts as ended when two ticks in a row find it not live; then the run reads its report,
-   * and with none the node needs you. A terminal that was killed counts as killed: Herdr's reason says so, or the runner
-   * ended it (`ended`, as when its run stopped while it worked, and hc rm leaves no reason to read); the node then
-   * starts again once with a note to carry on.
+   * and with none the node needs you. An agent that the runner ended with its run (`ended`, as when its run stopped while it
+   * worked) starts again once with a note to carry on; one that a person closed or killed does not. What a restart of
+   * Herdr ended goes to the recovery first (check in recover.js).
    *
    * A node with a pending start (`start`) has no agent yet, so any old address it has counts for nothing: followStart
-   * goes on with it. Two more cases count as ended, not killed. A working agent node with no terminal and no tab of `node.tab` in the
+   * goes on with it. Two more cases count as ended. A working agent node with no terminal and no tab of `node.tab` in the
    * run's listed space, for two ticks in a row: its round started, but its agent never did, for example when Herdr
    * restarted before the tab opened. A node with a tab that the space lists still opens. And a node whose terminal
    * address now names a terminal made after the node took that address (`bound`): Herdr gives short addresses again
@@ -1310,6 +1325,8 @@ export class Runner {
   async checkEnded(run, tick = null) {
     const space = (spaces() ?? []).find((s) => s.id === this.spaceId(run));
     for (const [id, node] of Object.entries(run.nodes)) {
+      this.step(tick);
+      if (await this.recovery.check(this.runs.get(run.id) ?? run, id, tick)) continue;
       if (node.state === "needs" && liveAt(addressOf(node)) && (await this.madeLater(run, id))) {
         await this.dispatch(this.runs.get(run.id) ?? run, { type: "started", node: id, terminal: null }, tick);
       }
@@ -1326,7 +1343,7 @@ export class Runner {
           continue;
         }
         if (!(await this.goneTwice(key))) continue;
-        await this.dispatch(this.runs.get(run.id) ?? run, { type: "ended", node: id, killed: false }, tick);
+        await this.dispatch(this.runs.get(run.id) ?? run, { type: "ended", node: id }, tick);
         continue;
       }
       const key = `${run.id}:${id}:${node.terminal}`;
@@ -1334,7 +1351,7 @@ export class Runner {
       if (live && (await this.madeLater(run, id))) {
         this.gone.delete(key);
         const current = await this.dispatch(this.runs.get(run.id) ?? run, { type: "started", node: id, terminal: null }, tick);
-        await this.dispatch(current, { type: "ended", node: id, killed: false }, tick);
+        await this.dispatch(current, { type: "ended", node: id }, tick);
         continue;
       }
       if (live) {
@@ -1342,12 +1359,7 @@ export class Runner {
         continue;
       }
       if (!(await this.goneTwice(key))) continue;
-      const r = await hc(["get", "--json", node.terminal]);
-      let killed = Boolean(node.ended);
-      try {
-        killed ||= r.code === 0 && JSON.parse(r.stdout || "null")?.reason === "killed";
-      } catch {}
-      await this.dispatch(this.runs.get(run.id) ?? run, { type: "ended", node: id, killed }, tick);
+      await this.dispatch(this.runs.get(run.id) ?? run, { type: "ended", node: id }, tick);
     }
   }
 
@@ -1580,14 +1592,20 @@ export class Runner {
    * reply (its turn ended with no report), which puts the node back to working. An agent that does not work now, or
    * whose terminal is gone, gets it as new instructions instead (continue): a new round with it in the brief. So does
    * each agent of a stopped or done run, also one that is still open: the run must go on for its report to count. While
-   * the node's round still starts, the text waits for the agent that gets the round (`texts` in run.js): a terminal the
-   * node has then is of the round before.
+   * the node's round still starts, or its lost agent waits to be resumed, the text waits for the agent that gets the
+   * round (`texts` in run.js): a terminal the node has then is of the round before. An agent that waited for you when
+   * Herdr restarted (`detached`) gets the text in its own session, in the same round; with no session to open, as new
+   * instructions.
    */
   async tell(run, node, text, tick = null) {
     const n = run.nodes[node];
     if (!n || !String(text ?? "").trim()) return;
-    if (ACTIVE.includes(run.status) && n.start) {
+    if (ACTIVE.includes(run.status) && (n.start || n.recover?.state === "queued")) {
       await this.dispatch(run, { type: "start-text", node, text: String(text).trim(), told: true }, tick);
+      return;
+    }
+    if (n.detached && ACTIVE.includes(run.status) && !(await this.recovery.blocked(run, node))) {
+      await this.dispatch(this.runs.get(run.id) ?? run, { type: "restart", node, text: String(text).trim(), told: true }, tick);
       return;
     }
     const alive = ACTIVE.includes(run.status) && (await this.ownState(run, node)).agent;
@@ -1709,14 +1727,14 @@ export class Runner {
 
   /**
    * Try again for a node that stopped on an API error: reads its state again right before it types TRY_AGAIN into its
-   * terminal, and types only when it is still stopped; the node then works again. Else throws "The agent is no longer
-   * stopped". A stopped or done run throws too (mustWork).
+   * terminal, and types only when it is still stopped and an agent is in front, not the shell it left; the node then
+   * works again. Else throws "The agent is no longer stopped". A stopped or done run throws too (mustWork).
    */
   async retry(run, node, tick = null) {
     mustWork(run);
     const n = run.nodes[node];
     const info = addressOf(n) ? await terminalInfo(n.terminal) : null;
-    if (!addressOf(n) || !isStop(n.agent) || this.isOther(run, node, info)) throw new Error("The agent is no longer stopped.");
+    if (!addressOf(n) || !isStop(n.agent) || !agentIn(info) || this.isOther(run, node, info)) throw new Error("The agent is no longer stopped.");
     const status = statusIn(info);
     const now = await this.agentOf(run, node, n.terminal, status?.state ?? null, { force: true, status });
     if (!isStop(now?.agent)) {
@@ -1958,7 +1976,7 @@ export class Runner {
   async answer(run, node, option, tick = null, shown = null) {
     mustWork(run);
     const n = run.nodes[node];
-    if (!n?.terminal || !n.ask || (shown && shown !== n.ask.id) || !(await this.ownState(run, node)).live) throw new Error("The question is no longer open.");
+    if (!n?.terminal || !n.ask || (shown && shown !== n.ask.id) || !(await this.ownState(run, node)).agent) throw new Error("The question is no longer open.");
     const adapter = this.adapterFor(run, node);
     const now = await readAsk(n.terminal, adapter, this.entriesOf(run.id, node));
     if (!now || now.id !== n.ask.id || this.runs.get(run.id)?.nodes[node]?.terminal !== n.terminal) throw new Error("The question is no longer open.");
@@ -2346,6 +2364,8 @@ export class Runner {
    * Turns what Herdr shows about a run's agents into events: the terminal found, a status changed. An agent starts in
    * a tab of its own, which types its task; once it works, its terminal is parked (no tab, it keeps running), and the
    * canvas tab opens it in the chat dialog when you click its node's chat icon. A parked agent's status comes from hc.
+   * A lost agent that waits for its decision or in the queue of the recovery is not read, and a terminal that is not the
+   * agent's any more (owns in recover.js) counts as none.
    * A working node whose `wake` is WAKE_MS old gets its status again with no change, so run.js reads its report.
    */
   async observe(run, tick = null) {
@@ -2354,13 +2374,17 @@ export class Runner {
     if (!space) return;
     const all = panes();
     for (const [id, node] of Object.entries(run.nodes)) {
-      if (node.start) continue;
+      if (node.start || node.recover?.state === "queued" || this.recovery.pending.has(`${run.id}:${id}`)) continue;
       const tab = node.tab && space.tabs.find((t) => t.name === node.tab);
       // A closed node that lost its terminal takes only a live one from its tab: else it would lose it again each tick.
-      const own = tab && all.find((p) => p.tab === tab.id && p.terminal && (!replyClosed(node) || node.terminal || liveAt(p.terminal)));
+      let own = tab && all.find((p) => p.tab === tab.id && p.terminal && (!replyClosed(node) || node.terminal || liveAt(p.terminal)));
+      if (own && node.term && own.terminal !== node.terminal) {
+        const st = await terminalState(own.terminal);
+        if (st.live && !st.agent) own = null;
+      }
       const terminal = own?.terminal ?? addressOf(node);
-      if (!terminal) {
-        if (replyClosed(node)) await this.pollReport(this.runs.get(run.id) ?? run, id, "idle", tick);
+      if (!terminal || !(await this.recovery.owns(run, id, terminal))) {
+        if (replyClosed(node) || node.detached || node.recover?.state === "failed") await this.pollReport(this.runs.get(run.id) ?? run, id, "idle", tick);
         else if (lateFits(node)) await this.pollLate(this.runs.get(run.id) ?? run, id, tick);
         continue;
       }
@@ -2368,6 +2392,7 @@ export class Runner {
       const status = pane ? pane.status : (await terminalState(terminal)).status;
       let current = this.runs.get(run.id);
       if (terminal !== current.nodes[id].terminal) current = await this.dispatch(current, { type: "started", node: id, terminal }, tick);
+      current = await this.recovery.bind(current, id, tick);
       const stuck = await this.agentOf(current, id, terminal, status).catch(() => null);
       if (this.resumed(current, id)) current = await this.dispatch(current, { type: "status", node: id, status: "working", resumed: true, ...(status === "working" ? {} : { input: true }) }, tick);
       const changed = stuck && sameAgent(stuck.agent, current.nodes[id].agent) === false;
@@ -2447,7 +2472,7 @@ export class Runner {
    */
   async pollReport(run, id, status, tick = null) {
     const node = run.nodes[id];
-    if (node.state === "working" && (status === "done" || status === "idle")) {
+    if ((node.state === "working" || node.detached || node.recover?.state === "failed") && (status === "done" || status === "idle")) {
       const path = `${run.worktree}/${pathsOf(run, id, node.round).report}`;
       if ((await readText(path)) !== null) {
         const event = await this.effect(run, { kind: "read-report", node: id, path });
@@ -2705,7 +2730,7 @@ export class Runner {
       if (!space || open(claim.tab)) this.gone.delete(seen);
       else if (await this.goneTwice(seen)) {
         await this.startDone(key, () => go({ type: "taken", no: s.no, tab: claim.tab, gone: true }));
-        await go({ type: "ended", killed: false });
+        await go({ type: "ended" });
       }
       return;
     }
@@ -2816,6 +2841,7 @@ export class Runner {
       at("looking for its last session");
       if (resume) resume = Boolean(await findTranscript([run.worktree, run.folder], last, { runtime: r.id }).catch(() => null));
       run = here();
+      if (fx.recover && !resume) throw new Error("its session file is gone, so it cannot go on in the same chat");
       session = { id: resume ? last : r.preallocateSession ? uuid() : "", resume };
     }
     const argv = agentArgv(fx.def, base, { session: session.id, resume: session.resume, handoff: `${this.modDir}/tools/handoff.mjs` });
@@ -2825,7 +2851,7 @@ export class Runner {
     if (await this.claimOf(run, id).catch((e) => { throw new Pending(e.message); })) return null;
     run = here();
     const mine = uuid(), tab = tryTab(`#${run.number} ${fx.title}`, mine);
-    await this.dispatch(run, { type: "attempt", node: id, id: mine, tab, session: session.id, resume: session.resume }, tick, work);
+    await this.dispatch(run, { type: "attempt", node: id, id: mine, tab, session: session.id, resume: session.resume, holder: this.recovery.holder }, tick, work);
     run = here();
     at("opening its tab");
     command("tab.new", { space, name: tab, folder: run.worktree, argv: guarded(claimPath(this.startsDir, run.id, id, fx.start), { id: mine, tab }, argv), task: fx.task, focus: false });
@@ -2843,6 +2869,7 @@ export class Runner {
     const at = (operation) => this.mark(operation, { work, tick, run, node: fx.node });
     if (!fx.start && this.runs.get(given.id)?.nodes[fx.node]?.start) return { type: "start-text", node: fx.node, text: fx.text };
     const node = run.nodes[fx.node];
+    if (!fx.start && (node.detached || node.recover?.state === "queued")) return { type: "start-text", node: fx.node, text: fx.text };
     const spaceTabs = spaces().find((s) => s.id === this.spaceId(run))?.tabs ?? [];
     const tabOpen = Boolean(node.tab) && spaceTabs.some((t) => t.name === node.tab);
     at("checking its terminal");
@@ -2905,7 +2932,7 @@ export class Runner {
           const background = reply.asks && !stop ? null : await this.backgroundOf(this.runs.get(run.id) ?? run, fx.node).catch(() => null);
           return { type: "report", node: fx.node, report: null, reply, ...(background?.count ? { background } : {}), ...(stop ? { stop: stop.id } : {}) };
         }
-        if (text === null) return { type: "report", node: fx.node, report: null, ended: true, killed: Boolean(fx.killed) };
+        if (text === null) return { type: "report", node: fx.node, report: null, ended: true };
         try {
           return { type: "report", node: fx.node, report: JSON.parse(text) };
         } catch (e) {
@@ -2959,8 +2986,8 @@ export class Runner {
   }
 
   /** A Herdr notification, which the layout's toast mod shows. */
-  toast(title, level = "info") {
-    notify({ title, level });
+  toast(title, level = "info", body = "") {
+    notify({ title, level, ...(body ? { body } : {}) });
   }
 }
 

@@ -9,7 +9,7 @@
 
 import { PathBuilder, div } from "gpui-kit";
 import { Input, InputState, Textarea, TextareaState, h_flex, v_flex } from "gpui-base";
-import { home, panes, run as command, settings, spaces, theme } from "herdr";
+import { home, panes, run as command, settings, shared, spaces, theme } from "herdr";
 import { GROUP_COLORS, check, fileProblem, freeName, goesBack, parse, refOf, serialize, wiresFrom, wiresInto, workflowsOf } from "./flow.js";
 import { wireKey } from "./diff.js";
 import { FRAME, History, NODE_H, WIDTH, addNode, along, blank, connect, curve, duplicateNodes, mapCurve, groupBox, groupNodes, groupOf, laneTop, LANE_TOP, moveNode, moveNodes, newWire, nodeAt, nodeBox, nodesIn, portAt, portPoint, presetOf, removeGroup, removeNode, removeNodes, removeWire, subtitle, takes, ungroup, updateGroup, updateNode, wireAt, wireEnds } from "./editing.js";
@@ -27,7 +27,9 @@ import { openSettings } from "./settings.js";
 import { gitPlace } from "./runner.js";
 import { notGitText, tildeOf } from "./fields.js";
 import { drawInput, ifLive, isDead, setText, textIn } from "./textstate.js";
-import { ACTIVE, addressOf, agentLine, isWorking, reportAsk, stateOf, switchRestarts, workLine } from "./run.js";
+import { resumeSummary } from "./recover.js";
+import { NOTICE, closeNotice } from "./startup.js";
+import { ACTIVE, CARRY_ON, addressOf, agentLine, isWorking, reportAsk, sentence, stateOf, switchRestarts, workLine } from "./run.js";
 import { TRY_AGAIN, isStop } from "./agentstate.js";
 import { openAgentChat } from "./pane.js";
 import { openNodeDialog } from "./nodedialog.js";
@@ -195,6 +197,19 @@ const queryHint = (wire) => (wire ? "Add a node for this wire…" : "Add a node�
 const openReply = (run, id) => (ACTIVE.includes(run.status) && run.nodes[id]?.state === "needs" && !run.nodes[id].reply?.closed && run.nodes[id].reply) || null;
 /** What a node with an open reply card does, for the card's title and the run's: "waits for your reply", or that Esc stopped it. */
 const replyWords = (run, id) => (run.nodes[id].reply?.interrupted ? "was interrupted" : "waits for your reply");
+/** The question of a node whose terminal is gone after a restart (`detached` in run.js): its card has a reply field and no options. */
+const openDetached = (run, id) => ACTIVE.includes(run.status) && Boolean(run.nodes[id]?.asks && run.nodes[id].detached);
+/** Whether the agent of node `id` was lost in a restart and not resumed: it gets a card with the reason and Continue. */
+const openLost = (run, id) => ACTIVE.includes(run.status) && run.nodes[id]?.state === "needs" && run.nodes[id].recover?.state === "failed";
+/** What the card of a detached question says under it: its options, and why they have no buttons. */
+function detachedNote(ask) {
+  const options = (ask?.questions?.[0]?.options ?? []).filter((o) => !o.send).map((o) => o.label);
+  const last = options.pop();
+  return `${last ? `${options.length ? `${options.join(", ")} or ` : ""}${last}. Herdr restarted, so the option buttons are gone.` : "Herdr restarted."} A reply or Chat opens its session again.`;
+}
+/** About how high the card of an agent that was not resumed is, in canvas units. */
+const lostTall = (why) => 4 + 2 * ASK.pad + 18 + 8 + linesOf(sentence(why), 7.2, ASK.w - 2 * ASK.pad - 4) * 18 + 8 + 16 + 8 + 26;
+
 /**
  * The agent's last message as the reply card shows it: one paragraph, at most ASK.text characters. A longer message
  * keeps its end, from a word start, after "…": an agent asks its question last.
@@ -221,10 +236,11 @@ const REPLY_CLOSE = 22;
  */
 export const replyHeight = (reply) => replyTall(replyText(reply));
 /** replyHeight for the message `text` as the card shows it. */
-function replyTall(text) {
+function replyTall(text, note = "") {
   const inner = ASK.w - 2 * ASK.pad - 4;
+  const under = note ? 8 + linesOf(note, 6.6, inner) * 17 : 0;
   const body = text ? 8 + Math.max(1, Math.ceil((text.length * 7.2) / inner)) * 18 : 0;
-  return 4 + 2 * ASK.pad + REPLY_CLOSE + body + 8 + 28 + 8 + 26;
+  return 4 + 2 * ASK.pad + REPLY_CLOSE + body + under + 8 + 28 + 8 + 26;
 }
 const NARROW = 640;
 /** The most height of the row with the notes over the canvas, and how long "Saved." stays in it. */
@@ -290,7 +306,7 @@ export class Editor {
     this.runner = runner;
     /** The pull requests of the runs (see prcache.js), or null. */
     this.prs = prs;
-    this.index = { runner: undefined, version: undefined, prs: undefined, all: [], items: new Map(), last: new Map(), requests: new Map(), counts: runCounts([]), menu: [] };
+    this.index = { runner: undefined, version: undefined, prs: undefined, all: [], items: new Map(), last: new Map(), requests: new Map(), counts: runCounts([]), menu: [], resumes: null };
     this.placed = null;
     this.runsLoaded = runsLoaded;
     this.route = route;
@@ -385,7 +401,7 @@ export class Editor {
       item.prs = rows?.get(item.id) ?? [];
       if (item.prs.length) item.prCols = prCols(item.prs, { min: 112, max: 190 }, { min: 104, max: 240 });
     }
-    this.index = { runner, version, prs, all, items, last, requests, counts: runCounts(mine), menu: menuRows(mine) };
+    this.index = { runner, version, prs, all, items, last, requests, counts: runCounts(mine), menu: menuRows(mine), resumes: resumeSummary(mine.map((x) => x.run)) };
     this.layout();
     return true;
   }
@@ -394,11 +410,13 @@ export class Editor {
    * What the canvas needs of `run`: its nodes and Requests, the nodes that need you, and the cards under them. `asks`
    * has each open question with the height its card keeps (see steadyHeight), and `stops` the nodes that stopped on an
    * API error. `replies` has each message that waits for your reply, in full and cut for its card, with `report` when
-   * the card shows "Ask for the report": Esc stopped the agent, or the message has text and asks nothing.
+   * the card shows "Ask for the report": Esc stopped the agent, or the message has text and asks nothing. A question
+   * whose terminal is gone after a restart is in `replies` too, with `title` and `note`. `lost` has the reason of each
+   * agent that was not resumed.
    */
   readRun(run) {
     const { id, number, status, flow, nodes } = run, active = ACTIVE.includes(status);
-    const item = { run, id, number, status, active, flow, nodes: [], requests: [], needs: new Set(), asks: new Map(), replies: new Map(), stops: new Set(), prs: [], box: null };
+    const item = { run, id, number, status, active, flow, nodes: [], requests: [], needs: new Set(), asks: new Map(), replies: new Map(), lost: new Map(), stops: new Set(), prs: [], box: null };
     for (const def of flow.nodes) {
       const n = nodes[def.id];
       if (def.kind === "request") item.requests.push(def.id);
@@ -406,7 +424,12 @@ export class Editor {
       item.nodes.push(def.id);
       if (!active) continue;
       if (waitsAt(def, n)) item.needs.add(def.id);
-      if (n.asks && n.ask) {
+      if (openLost(run, def.id)) {
+        item.lost.set(def.id, { why: n.recover.why, h: lostTall(n.recover.why) });
+      } else if (openDetached(run, def.id)) {
+        const full = String(n.ask?.text ?? "").trim(), text = replyText({ text: full }), note = detachedNote(n.ask);
+        item.replies.set(def.id, { def, message: n.ask?.id ?? "detached", raw: full, full, text, note, title: n.ask ? askTitle(n.ask, def) : `${titleOf(def)} asks`, h: replyTall(text, note), report: false });
+      } else if (n.asks && n.ask) {
         const key = `${id}/${def.id}`, adapter = adapterOf(def.runtime);
         if (!this.askTall.has(key)) this.askTall.set(key, { run: id, node: def.id, dialog: null, h: 0 });
         item.asks.set(def.id, { ask: n.ask, h: steadyHeight(this.askTall.get(key), n.ask, adapter) });
@@ -486,7 +509,7 @@ export class Editor {
     const boxes = item.flow.nodes.map(nodeBox), y = Math.min(...boxes.map((b) => b.y));
     let need = 0;
     item.flow.nodes.forEach((d, i) => {
-      const card = item.asks.get(d.id) ?? item.replies.get(d.id);
+      const card = item.asks.get(d.id) ?? item.replies.get(d.id) ?? item.lost.get(d.id);
       if (card) need = Math.max(need, boxes[i].y - y + boxes[i].h + ASK.gap + card.h);
     });
     item.box = { x: Math.min(...boxes.map((b) => b.x)), y, need };
@@ -561,7 +584,7 @@ export class Editor {
   targetBox(s, id) {
     const { item, r } = s, n = nodeBox(item.flow.nodes.find((d) => d.id === id));
     const b = { ...n, x: n.x + s.dx, y: n.y + s.dy };
-    const card = item.asks.get(id) ?? item.replies.get(id), stop = !card && item.stops.has(id);
+    const card = item.asks.get(id) ?? item.replies.get(id) ?? item.lost.get(id), stop = !card && item.stops.has(id);
     if (!card && !stop) return b;
     const w2 = stop ? Math.max(b.w, 320) : ASK.w, h2 = stop ? STOP_CARD_H : card.h;
     const x = stop ? b.x : Math.min(b.x, r - 8 - 10 - ASK.w);
@@ -1535,6 +1558,8 @@ export class Editor {
       .when(Boolean(notGit), (x) => x.child(this.gitStrip(t, notGit)))
       .child(v_flex().id("canvas-area").flex_1().min_h(0)
         .on_size_change((size, cx) => { this.areaHeight = size.height; cx.notify(); })
+        .children(this.startRow(t))
+        .children(this.resumeRow(t))
         .children(this.noteRow(t))
         .child(h_flex().flex_1().min_h(0).child(this.canvas(t, focus, cx))))
       .when(Boolean(this.deletes.open), (x) => x.child(this.deletes.dialog(t)))
@@ -1969,6 +1994,7 @@ export class Editor {
     for (const def of rf.nodes) if (item.stops.has(def.id)) out.push(this.stopCard(t, def, run, btn));
     for (const def of rf.nodes) if (item.asks.has(def.id)) out.push(...this.askCard(t, def, run, r - 8, item.asks.get(def.id)));
     for (const def of rf.nodes) if (item.replies.has(def.id)) out.push(...this.replyCard(t, def, run, r - 8, item.replies.get(def.id)));
+    for (const def of rf.nodes) if (item.lost.has(def.id)) out.push(...this.lostCard(t, def, run, r - 8, item.lost.get(def.id)));
     return div().absolute().inset_0().children(out);
   }
 
@@ -2081,9 +2107,10 @@ export class Editor {
    * reply field with Send, Chat, and "Ask for the report" when the message asks nothing. Send and Ask for the report
    * tell the node through the runner, which types the text into the agent's terminal. The ✕ in its header closes it for
    * this message: the run stays active and still takes the report. Other runtimes give no message.
-   * `full`, `text` and `report` are from readRun.
+   * `full`, `text` and `report` are from readRun. For a question whose terminal is gone after a restart, `title` is the
+   * question's header and `note` its options; that card has no ✕.
    */
-  replyCard(t, def, run, right, { full, text, report }) {
+  replyCard(t, def, run, right, { full, text, report, title = "", note = "" }) {
     const z = this.zoom, b = nodeBox(def), key = `${run.id}/${def.id}`;
     const left = Math.min(b.x, right - 10 - ASK.w);
     const s = this.toScreen({ x: left, y: b.y + b.h + ASK.gap });
@@ -2101,18 +2128,87 @@ export class Editor {
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .child(h_flex().gap(8 * z).items_center()
         .child(div().flex_none().w(8 * z).h(8 * z).rounded(4 * z).bg(t.blocked))
-        .child(div().min_w(0).text_size(12.5 * z).font_weight(600).whitespace_nowrap().overflow_hidden().text_ellipsis().child(`${titleOf(def)} ${replyWords(run, def.id)}`))
+        .child(div().min_w(0).text_size(12.5 * z).font_weight(600).whitespace_nowrap().overflow_hidden().text_ellipsis().child(title || `${titleOf(def)} ${replyWords(run, def.id)}`))
         .child(div().flex_1())
-        .child(h_flex().id(`reply-close-${run.id}-${def.id}`).w(REPLY_CLOSE * z).h(REPLY_CLOSE * z).flex_none().rounded(REPLY_CLOSE * z / 2).items_center().justify_center()
+        .when(!title, (el) => el.child(h_flex().id(`reply-close-${run.id}-${def.id}`).w(REPLY_CLOSE * z).h(REPLY_CLOSE * z).flex_none().rounded(REPLY_CLOSE * z / 2).items_center().justify_center()
           .bg(t.hover).text_color(t.foreground).cursor_pointer().hover((el) => el.bg(t.selected ?? t.border)).tooltip("Close. The run stays active and still takes the report.").child(icon("close", 12 * z))
-          .on_mouse_down("left", (_e, cx) => { this.grab(cx); this.dismissReply(run.id, def.id, message, cx); })))
+          .on_mouse_down("left", (_e, cx) => { this.grab(cx); this.dismissReply(run.id, def.id, message, cx); }))))
       .when(Boolean(text), (el) => el.child(div().text_size(13 * z).when(full !== text, (x) => x.tooltip(full)).child(text)))
+      .when(Boolean(note), (el) => el.child(div().text_size(12 * z).text_color(t.muted).child(note)))
       .child(h_flex().gap(6 * z).items_center()
         .child(h_flex().id(`reply-field-${run.id}-${def.id}`).flex_1().min_w(0).h(28 * z).px(10 * z).items_center().rounded(8 * z).border(1).border_color(t.border)
           .bg(t.canvas ?? t.background).text_size(12.5 * z).overflow_hidden().child(input ?? div().text_color(t.muted).child(`Reply to ${titleOf(def)}`)))
         .child(chip(`reply-send-${run.id}-${def.id}`, "Send", (cx) => input && this.reply(run.id, def.id, textIn(field), cx, true), true)))
       .child(buttons);
     return [div().absolute().left(joint.x).top(joint.y).w(2 * z).h(ASK.gap * z).bg(t.blocked), card];
+  }
+
+  /**
+   * The card under a node whose agent a restart ended and that was not resumed: the reason, Continue, which starts it
+   * again in a new round of this run, and Chat.
+   */
+  lostCard(t, def, run, right, { why }) {
+    const z = this.zoom, b = nodeBox(def);
+    const s = this.toScreen({ x: Math.min(b.x, right - 10 - ASK.w), y: b.y + b.h + ASK.gap });
+    const joint = this.toScreen({ x: b.x + 40, y: b.y + b.h });
+    const chip = (id, text, act, solid = false) => h_flex().id(id).h(26 * z).px(12 * z).flex_none().items_center().rounded(13 * z).border(1)
+      .border_color(solid ? t.solid : t.border).bg(solid ? t.solid : t.background).when(solid, (el) => el.text_color(t.solid_foreground))
+      .text_size(12 * z).font_weight(solid ? 600 : 500).whitespace_nowrap().cursor_pointer().hover((el) => el.bg(solid ? t.solid : t.hover))
+      .on_mouse_down("left", (_e, cx) => { this.grab(cx); act(cx); }).child(text);
+    const card = v_flex().id(`lost-${run.id}-${def.id}`).absolute().left(s.x).top(s.y).w(ASK.w * z).p(ASK.pad * z).gap(8 * z).rounded(10 * z)
+      .bg(t.raised ?? t.surface ?? t.background).border(2).border_color(t.blocked).shadow_lg()
+      .on_mouse_down("left", (_e, cx) => this.grab(cx))
+      .child(h_flex().gap(8 * z).items_center()
+        .child(div().flex_none().w(8 * z).h(8 * z).rounded(4 * z).bg(t.blocked))
+        .child(div().min_w(0).text_size(12.5 * z).font_weight(600).whitespace_nowrap().overflow_hidden().text_ellipsis().child(`${titleOf(def)} was not resumed`)))
+      .child(div().text_size(13 * z).child(sentence(why)))
+      .child(div().text_size(12 * z).text_color(t.muted).child("Continue starts it again in this run."))
+      .child(h_flex().gap(6 * z)
+        .child(chip(`lost-continue-${run.id}-${def.id}`, "Continue", (cx) => this.goOn(run, def.id, cx), true))
+        .child(chip(`lost-chat-${run.id}-${def.id}`, "Chat", (cx) => this.showRunAgent(run, def.id, cx))));
+    return [div().absolute().left(joint.x).top(joint.y).w(2 * z).h(ASK.gap * z).bg(t.blocked), card];
+  }
+
+  /** Continue on the card of an agent that was not resumed, see lostCard; one at a time for each node. */
+  goOn(run, id, cx) {
+    const key = `${run.id}/${id}`;
+    if (this.retrying.has(key)) return;
+    this.retrying.add(key);
+    this.act({ action: "continue", run: run.id, node: id, text: CARRY_ON })
+      .catch((e) => { this.flash = e.message; }).then(() => { this.retrying.delete(key); cx.notify(); });
+  }
+
+  /**
+   * The line over the canvas that says once that Agent Flows starts with Herdr now (startup.js), in a list of one. Its ✕
+   * closes it on every canvas, for good.
+   */
+  startRow(t) {
+    const notice = this.locked ? null : shared(NOTICE);
+    if (!notice?.open) return [];
+    return [h_flex().id("canvas-startup").flex_none().px(14).py(4).gap(12).items_center().text_size(12.5).bg(t.background).border_b(1).border_color(t.border)
+      .child(h_flex().flex_1().min_w(0).flex_wrap().gap_x(16).gap_y(2)
+        .child(div().font_weight(600).child("Agent Flows now starts with Herdr"))
+        .child(div().min_w(0).text_color(t.muted).child(`In the layout ${notice.layout}, and in each other layout that you use. Agents that a restart stopped then go on by themselves. To turn it off, set "autoResume": false in config.json.`)))
+      .child(iconButton("canvas-startup-close", "close", "Close", (_e, cx) => { closeNotice(); cx.notify(); }, { small: true }))];
+  }
+
+  /**
+   * The line over the canvas after a restart of Herdr, in a list of one: which agents of this canvas's runs were resumed
+   * and which were not (resumeSummary in recover.js). The ✕ closes it for all runs. Empty with nothing to say.
+   */
+  resumeRow(t) {
+    const sum = this.locked ? null : this.index.resumes;
+    if (!sum) return [];
+    const names = (list) => list.slice(0, 8).map((x) => `#${x.run} ${x.title}`).join(", ") + (list.length > 8 ? ` and ${list.length - 8} more` : "");
+    const parts = h_flex().flex_1().min_w(0).flex_wrap().gap_x(16).gap_y(2).child(div().font_weight(600).child("Herdr restarted"));
+    const none = !sum.ok.length, waits = sum.total > sum.ok.length + sum.bad.length;
+    if (!none || waits) parts.child(div().text_color(none ? t.muted : t.done ?? t.foreground).child(`${none ? "" : "✓ "}Resumed ${sum.ok.length} of ${sum.total} agent${sum.total === 1 ? "" : "s"}${none ? "" : `: ${names(sum.ok)}`}`));
+    if (sum.bad.length) parts.child(div().text_color(t.blocked).child(`● Not resumed: ${names(sum.bad)}`));
+    return [h_flex().id("canvas-resumes").flex_none().px(14).py(4).gap(12).items_center().text_size(12.5).bg(t.background).border_b(1).border_color(t.border)
+      .child(parts)
+      .child(iconButton("canvas-resumes-close", "close", "Close", (_e, cx) => {
+        Promise.all(this.canvasRuns().filter((run) => run.resumes).map((run) => this.act({ action: "resumes-seen", run: run.id }))).catch((e) => { this.flash = e.message; }).then(() => cx.notify());
+      }, { small: true }))];
   }
 
   /**
@@ -2247,6 +2343,8 @@ export class Editor {
     if (!ACTIVE.includes(run.status)) return run.status;
     const by = (pred) => run.flow.nodes.filter((d) => pred(run.nodes[d.id] ?? {}, d)).map((d) => titleOf(d));
     const waits = by((n, d) => n.state === "needs" || n.asks || (d.kind === "gate" && n.state === "waiting"));
+    const lost = run.flow.nodes.find((d) => openLost(run, d.id));
+    if (lost && titleOf(lost) === waits[0]) return `${waits[0]} was not resumed`;
     const stopped = stoppedNodes(run).map((d) => titleOf(d));
     const replies = run.flow.nodes.filter((d) => openReply(run, d.id) && !run.nodes[d.id].asks);
     if (waits.length) return stopped[0] === waits[0] ? `${waits[0]} needs you` : replies[0] && titleOf(replies[0]) === waits[0] ? `${waits[0]} ${replyWords(run, replies[0].id)}` : `${waits[0]} waits for you`;

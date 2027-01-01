@@ -55,6 +55,35 @@ The first time an agent works in a folder, its program may ask if you trust the 
 
 ![A run of Full feature that waits for your approval, after its plan went back to the Planner once](docs/run.png)
 
+## After a restart of Herdr or the computer
+
+When Herdr or the computer stops while agents work, Agent Flows starts these agents again, one at a time. Each agent opens its own session and continues the same round. A notification says how many agents it resumes, and a line at the top of the canvas names the resumed agents and the ones that were not resumed.
+
+- An agent that waits for you does not start. Its question stays on the canvas. A reply or **Chat** opens its session again.
+- An agent that you closed or killed does not start again. Its node needs you.
+- An agent that cannot continue, for example because its worktree or its session file is gone, gets a card with the reason. Press **Continue** there to start it again.
+- To turn this off, set `{"autoResume": false}` in `~/.config/herdr-app/agent-flows/config.json`. Then each agent that was lost gets a card with **Continue**.
+
+**Startup.** Agent Flows starts with Herdr, also when another tab is in front. You do not set this up:
+
+- When you open a canvas or the **Agent Flows** tab for the first time, Agent Flows adds a window with no size to the layout that you use. Herdr opens this window again at each start. It shows nothing, takes no clicks and changes no layout file. A line at the top of the canvas tells you this once.
+- When you switch to another layout while Herdr runs, that layout gets its own window. If Herdr starts with a layout that has no window yet, nothing resumes until you open a canvas there.
+- If Herdr cannot open the window, the agents resume when you open a canvas.
+- With `"autoResume": false`, Agent Flows adds no window, and closes the window of a layout when that layout shows. With no canvas open, runs then wait until you open one. After you set it to true again, close and open a canvas tab to add the window again.
+
+If you added this block to a layout in an earlier version, you can keep it or remove it. A layout with the block gets no window:
+
+```json
+{"type": "block", "size": {"px": 0}, "content": {"mod": "agent-flows", "props": {"runner": true}}}
+```
+
+**Limits.**
+
+- Herdr must be open. Agent Flows does not start Herdr after you sign in to the computer.
+- The restart is tested with Herdr 0.1.21 on macOS and on Linux (ARM64, Debian 12 in a container, with a stop of Herdr's core and a stop of the container), with a program in place of the agent that acts as Claude Code. It is not tested on Windows, with a restart of the computer itself, or with Codex and Antigravity.
+- When the computer stops the agents more than 10 seconds before it stops Herdr's terminals, Agent Flows may not see why they ended. Then it starts nothing, and each node gets a card with **Continue**.
+- An agent that you ended with `/exit` while Agent Flows did not run looks like a lost agent after a restart, and starts again.
+
 ## Examples
 
 The New canvas dialog has these 5 workflows. An example names no model, effort or permission mode, so each agent uses your own settings of its program. Change any node in its settings.
@@ -171,8 +200,9 @@ In a canvas tab, Space or cmd-k adds a node, cmd-z takes an edit back (on Linux 
 ## Remove the mod
 
 1. Stop the runs that work, and delete the runs whose worktrees and branches you do not need, in the **Agent Flows** tab.
-2. Delete `~/.config/herdr-app/mods/agent-flows`.
-3. Delete what is left, if you do not need it:
+2. Set `{"autoResume": false}` in `~/.config/herdr-app/agent-flows/config.json`, then switch to each layout that you used and wait 3 seconds there. This closes the window that starts Agent Flows with Herdr. If you added the block `{"runner": true}` to a layout, remove it.
+3. Delete `~/.config/herdr-app/mods/agent-flows`.
+4. Delete what is left, if you do not need it:
    - the data folder `~/.config/herdr-app/agent-flows/`
    - the worktrees of runs: `git worktree list` in each repository shows them, and `git worktree remove <path>` removes one
    - their local branches, which start with `feature/`, `fix/` or `chore/` and end with the run's number
@@ -182,6 +212,8 @@ In a canvas tab, Space or cmd-k adds a node, cmd-z takes an edit back (on Linux 
    - keys that you added to `keys.json`
 
 Pull requests and branches on GitHub stay.
+
+If you delete the mod before step 2, Herdr shows "agent-flows did not load: no mod folder" at the top left at each start. To repair this, install the mod again and start at step 2.
 
 ## Tests
 

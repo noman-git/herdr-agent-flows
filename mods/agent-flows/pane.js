@@ -58,7 +58,7 @@ export async function agentChat(given, id, cx, runner = currentRunner()) {
     const turn = chatTurn(key), run = latest(given, runner, known), node = run.nodes[id];
     const now = !addressOf(node) ? null : await (runner ? runner.ownState(run, id) : terminalState(node.terminal));
     if (chatTurn(key) !== turn) continue;
-    const rests = !node.start && replyClosed(node) && !now?.live;
+    const rests = !node.start && (replyClosed(node) || Boolean(node.detached)) && !now?.live;
     const starts = isWorking(run, node) && !rests && (!now?.live || young(node, now));
     if (now?.agent && !starts) {
       holdChat(node.terminal);

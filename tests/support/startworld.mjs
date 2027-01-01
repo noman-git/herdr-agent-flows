@@ -25,7 +25,7 @@ export function startWorld({ runs = 1 } = {}) {
   const { files } = fakeFiles({ [`${DATA}/requests/.keep`]: "", [`${DATA}/runs/.keep`]: "", [`${WT}/.keep`]: "" });
   const tabs = [], terms = new Map(), agents = [], sent = [], shells = [], sessions = new Set();
   const w = { clock, files, tabs, terms, agents, sent, shells, sessions, modes: [], held: [], errors: [], runners: [] };
-  let ids = 1;
+  let ids = 1, pids = 1000;
 
   /**
    * Starts the program of a tab as Herdr's login shell does: the claim guard runs first when the command line has it. A
@@ -42,7 +42,7 @@ export function startWorld({ runs = 1 } = {}) {
       if (wins) files.set(file, `${id}\n${tabName}\n`);
       program = program.slice(at + 4);
     }
-    const term = { address, name: null, state: "live", argv: [...argv, task], agent: wins, status: wins ? "working" : null, created_ms: clock.t, turn: 0 };
+    const term = { address, name: null, state: "live", argv: [...argv, task], agent: wins, status: wins ? "working" : null, created_ms: clock.t, turn: 0, pid: (pids += 1), keep: true };
     terms.set(address, term);
     tabs.push(tab);
     if (wins) agents.push({ address, argv: program, name, task });
@@ -63,6 +63,7 @@ export function startWorld({ runs = 1 } = {}) {
     if (name === "terminal.park") {
       const i = tabs.findIndex((t) => t.terminal === args.terminal);
       if (i >= 0) tabs.splice(i, 1);
+      if (terms.has(args.terminal)) terms.get(args.terminal).keep = false;
     }
     return null;
   };
@@ -70,10 +71,11 @@ export function startWorld({ runs = 1 } = {}) {
   host.panes = () => tabs.map((t) => ({ pane: `p-${t.id}`, tab: t.id, terminal: t.terminal, status: terms.get(t.terminal)?.status ?? null }));
   host.terminals = () => [...terms.values()].map((t) => ({ address: t.address, name: t.name, state: t.state, status: t.status, turn: t.turn, program: { shell: !t.agent }, argv: t.argv }));
   host.hc = async (args) => {
+    if (args[0] === "server") return w.holder ? { code: 0, stdout: JSON.stringify({ holder: { instance: w.holder }, holders: [{ instance: w.holder }] }), stderr: "" } : { code: 1, stdout: "", stderr: "" };
     const t = terms.get(args.at(-1)) ?? terms.get(args[1]);
     if (args[0] === "get") {
       if (!t) return { code: 3, stdout: "", stderr: "not_found" };
-      return { code: 0, stdout: JSON.stringify({ address: t.address, state: t.state, argv: t.argv, created_ms: t.created_ms, cwd: WT, status: t.status ? { state: t.status } : null, foreground: { argv: t.agent ? ["claude"] : ["/bin/zsh", "-li"] } }), stderr: "" };
+      return { code: 0, stdout: JSON.stringify({ address: t.address, state: t.state, argv: t.argv, created_ms: t.created_ms, cwd: WT, pid: t.pid, keep: t.keep, reason: t.reason ?? null, finished_ms: t.finished_ms ?? null, status: t.status ? { state: t.status } : null, foreground: { argv: t.agent ? ["claude"] : ["/bin/zsh", "-li"] } }), stderr: "" };
     }
     if (args[0] === "send") {
       if (!t) return { code: 3, stdout: "", stderr: "not_found" };
@@ -187,6 +189,18 @@ export function startWorld({ runs = 1 } = {}) {
     terms.delete(address);
     const i = tabs.findIndex((t) => t.terminal === address);
     if (i >= 0) tabs.splice(i, 1);
+  };
+  /**
+   * Herdr and its holder stop at once and start again, as the sandbox showed it: a terminal in a tab comes back live, with
+   * a shell of a new process; a parked one is finished, with `reason` and the time of the stop.
+   */
+  w.crash = (reason = "holder_lost") => {
+    w.holder = `h${Number(w.holder.slice(1)) + 1}`;
+    for (const t of terms.values()) {
+      if (t.state !== "live") continue;
+      if (t.keep) Object.assign(t, { agent: false, status: null, pid: (pids += 1) });
+      else Object.assign(t, { state: "finished", status: null, reason, finished_ms: clock.t });
+    }
   };
   w.end = () => {
     w.ended = true;
